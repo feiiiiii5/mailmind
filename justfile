@@ -161,3 +161,14 @@ export-eml out="/tmp/mailmind-export":
 # Standard mbox archives
 export-mbox out="/tmp/mailmind-export":
     {{py}} export.py --format mbox --out {{out}}
+
+# Run Proton Mail Bridge as a user service (systemd/protonmail-bridge.service).
+# Sign in first with `protonmail-bridge --cli`, then `exit` it: one Bridge at a time.
+bridge-install:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if pgrep -f "bridge --cli" >/dev/null; then echo "a protonmail-bridge --cli is still running: exit it first" >&2; exit 1; fi
+    install -Dm644 systemd/protonmail-bridge.service "$HOME/.config/systemd/user/protonmail-bridge.service"
+    systemctl --user daemon-reload
+    systemctl --user enable --now protonmail-bridge.service
+    systemctl --user --no-pager status protonmail-bridge.service | head -5
