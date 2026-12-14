@@ -167,7 +167,11 @@ export-mbox out="/tmp/mailmind-export":
 bridge-install:
     #!/usr/bin/env bash
     set -euo pipefail
-    if pgrep -f "bridge --cli" >/dev/null; then echo "a protonmail-bridge --cli is still running: exit it first" >&2; exit 1; fi
+    # Another Bridge (a --cli, or the window) holds the lock. Match the binary at the start of the
+    # command line, so a shell whose command merely mentions it does not count.
+    if ! systemctl --user -q is-active protonmail-bridge.service && pgrep -f '^/usr/lib/protonmail/bridge/bridge' >/dev/null; then
+        echo "another Proton Bridge is running (a --cli?): exit it first" >&2; exit 1
+    fi
     install -Dm644 systemd/protonmail-bridge.service "$HOME/.config/systemd/user/protonmail-bridge.service"
     systemctl --user daemon-reload
     systemctl --user enable --now protonmail-bridge.service
