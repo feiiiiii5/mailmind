@@ -1449,6 +1449,7 @@ dependencies = [
  "mm-imap",
  "mm-kernel",
  "mm-mailbox",
+ "mm-mcp",
  "mm-net",
  "mm-oneclick",
  "mm-openai",
