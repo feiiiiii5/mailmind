@@ -51,10 +51,12 @@ opened there is read to its oldest message. Opening an Inbox whose first scan ha
 `mm_mailbox::warm` (multi-folder sync)
 is **default-off** behind `MAILMIND_WARM_FOLDERS`, or an account's own `"warm_folders"` key while the variable is unset. Code must
 work with it unset. An account's Trash is warmed apart from both: first, every round, where a program that reads its mail
-over MCP asked for it and `MAILMIND_MCP` is on (`mcp_wiring::needing_trash`).
+over MCP asked for it and `MAILMIND_MCP` is on (`mcp_wiring::accounts_read`).
 
-`/mcp` answers four requests at once (`mcp_wiring::AT_ONCE`); another waits 10 seconds for its turn, then gets a 503. Each
-is answered on the blocking pool and holds its turn until that work ends, its client gone or not.
+`/mcp` answers eight requests at once (`mcp_wiring::AT_ONCE`); another waits 10 seconds for its turn, then gets a 503. Each
+is answered on the blocking pool and holds its turn until that work ends, its client gone or not. At most four of them
+fetch a body from a mail server (`FETCHES`), which can take minutes where one doesn't answer: one more waits 5 seconds,
+then is told to ask again, so what reads only stored mail goes on.
 
 Every account's connections are kept, with no switch (`mm_mailbox::kept`, bound in
 `mm_server::app` and `kept_wiring`), two of them (`kept::Lane`). The jobs that hold an account's gate (a message opened,

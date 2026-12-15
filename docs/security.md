@@ -159,10 +159,12 @@ its body is read:
 - **The type is `application/json`**, its body at most 1 MB, come within 10 seconds.
 
 A token opens the accounts it was given and no others. An account it doesn't read is answered as one that isn't there,
-so a program can't learn of it; an account removed leaves every program, and one added again under its address is read
-by none until it is given again. A new account is read by no program. `mailmind-server mcp` is the only way to make a
-token, so no page and no program can. It writes one in the clear, to a new file only its owner can read (0600), since the
-program needs it; whoever can read that file can read that mail, as whoever runs as you could.
+and a cursor made up to name a message of it as one that is lost. The numbers are given to every account's mail in turn,
+so a gap in them does tell a program that MailMind has other mail, never whose. An account removed leaves every program,
+and one added again under its address is read by none until it is given again. A new account is read by no program.
+`mailmind-server mcp` is the only way to make a token, so no page and no program can. It writes one in the clear, to a
+new file only its owner can read (0600), since the program needs it; whoever can read that file can read that mail, as
+whoever runs as you could.
 
 A tool reads and never writes: folders are opened read-only (`EXAMINE`, `BODY.PEEK[]`), and a draft is never taken in hand. What a
 sender wrote is under `untrusted` in an answer, but nothing can keep the program's own model from following it. What a program does
