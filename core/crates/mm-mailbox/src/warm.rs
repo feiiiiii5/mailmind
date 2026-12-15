@@ -15,6 +15,10 @@
 //!
 //! MAILMIND_WARM_FOLDERS, when set, decides for the run: on (or `all`) for every account, Proton Bridge's too, off for
 //! none, or a comma-separated list of addresses. Unset, an account's `"warm_folders": true` in the file asks for it.
+//!
+//! The Trash is apart from all of that: it is synced every round where a program that reads mail over MCP needs mail that
+//! was deleted (`WarmAccount::trash`), and nowhere else, since mail deleted in another client leaves the Inbox and is
+//! in no other folder.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -25,7 +29,7 @@ use mm_kernel::log::{self, Field};
 
 use crate::folders::Folders;
 use crate::ingest::SyncError;
-use crate::session::{MailServers, ServerError, find_role};
+use crate::session::{MailServers, ServerError, find_role, find_trash};
 use crate::warm_ports::{WarmAccount, WarmAccounts, WarmSync};
 
 const TAG: &str = "warm";
@@ -38,6 +42,8 @@ const TIMEOUT_SECONDS: u64 = 60;
 /// What to warm, the folder roles that may play it in order, and every how many rounds.
 const ROLES: [(&str, &[&str], u64); 3] =
     [("drafts", &["drafts"], 1), ("archive", &["all", "archive"], 2), ("sent", &["sent"], 3)];
+/// The part the Trash plays, found and synced only for an account that asks for it.
+const TRASH: &str = "trash";
 
 const POISONED: Fault = Fault::new("PoisonedLock");
 
@@ -138,22 +144,28 @@ impl Warming {
         }
     }
 
-    /// The account's Drafts, Archive and Sent, found over one connection and kept; none, and not kept, when it
-    /// couldn't be reached or the connection went while they were listed.
-    fn roles_for(&self, email: &str) -> Result<Roles, Fault> {
-        if let Some(roles) = self.resolved.lock().map_err(|_| POISONED)?.get(email) {
-            return Ok(roles.clone());
+    /// The folders playing the account's parts: its Drafts, Archive and Sent where it is warmed, and its Trash where
+    /// that is asked for. Those not yet known are found over one connection and kept; none of them, and not kept, when
+    /// it couldn't be reached or the connection went while they were listed.
+    fn roles_for(&self, account: &WarmAccount) -> Result<Roles, Fault> {
+        let email = &account.email;
+        let mut known = self.resolved.lock().map_err(|_| POISONED)?.get(email).cloned().unwrap_or_default();
+        let warmed = self.enabled(account);
+        let parts: Vec<_> = ROLES.into_iter().filter(|(role, _, _)| warmed && !known.contains_key(role)).collect();
+        let trash = account.trash.as_deref().filter(|_| !known.contains_key(TRASH));
+        if parts.is_empty() && trash.is_none() {
+            return Ok(known);
         }
         let mut server = match self.servers.open(email, TIMEOUT_SECONDS) {
             Ok(server) => server,
             Err(error) => {
                 log::warning(TAG, "an account's folders couldn't be listed", &[], Some(error.class()));
-                return Ok(Roles::new());
+                return Ok(known);
             }
         };
         let mut found = Roles::new();
         let mut lost = None;
-        for (role, hints, _) in ROLES {
+        for (role, hints, _) in parts {
             let folder = match find_role(&mut *server, hints) {
                 Ok(folder) => folder,
                 Err(ServerError::Unreachable(class)) => {
@@ -164,21 +176,30 @@ impl Warming {
             };
             found.insert(role, folder);
         }
+        if let (Some(named), None) = (trash, lost) {
+            match find_trash(&mut *server, named) {
+                // An account can name no Trash, and its server have none.
+                Ok(folder) => _ = found.insert(TRASH, Some(folder).filter(|folder| !folder.is_empty())),
+                Err(error) => lost = Some(error.class()),
+            }
+        }
         server.logout();
         if let Some(class) = lost {
             log::warning(TAG, "an account's folders couldn't be listed", &[], Some(class));
-            return Ok(Roles::new());
+            return Ok(known);
         }
-        self.resolved.lock().map_err(|_| POISONED)?.insert(email.to_owned(), found.clone());
-        Ok(found)
+        known.extend(found);
+        self.resolved.lock().map_err(|_| POISONED)?.insert(email.clone(), known.clone());
+        Ok(known)
     }
 
     /// One warming round over the accounts warmed, of those `emails` names or of every one: each one's parts that are
-    /// due. Nothing is asked of any server, nor counted, unless some account is warmed. A folder that fails is
-    /// logged, and the round goes on.
+    /// due, and first its Trash where that is asked for. Nothing is asked of any server, nor counted, unless some
+    /// account is warmed or asks for its Trash. A folder that fails is logged, and the round goes on.
     pub fn tick(&self, emails: Option<&BTreeSet<String>>) -> Result<(), Fault> {
         let accounts = self.accounts.warm_accounts()?;
-        if !accounts.iter().any(|account| self.enabled(account)) {
+        let asks = |account: &WarmAccount| self.enabled(account) || account.trash.is_some();
+        if !accounts.iter().any(asks) {
             return Ok(());
         }
         let tick = {
@@ -188,11 +209,13 @@ impl Warming {
         };
         let mut paced = false;
         for account in &accounts {
-            if emails.is_some_and(|named| !named.contains(&account.email)) || !self.enabled(account) {
+            if emails.is_some_and(|named| !named.contains(&account.email)) || !asks(account) {
                 continue;
             }
-            let roles = self.roles_for(&account.email)?;
-            for (role, _, every) in ROLES {
+            let roles = self.roles_for(account)?;
+            let trash = account.trash.as_ref().map(|_| (TRASH, 1));
+            let parts = ROLES.into_iter().filter(|_| self.enabled(account)).map(|(role, _, every)| (role, every));
+            for (role, every) in trash.into_iter().chain(parts) {
                 if tick % every != 0 || (role == "archive" && account.archive_is_label_removal) {
                     continue;
                 }
