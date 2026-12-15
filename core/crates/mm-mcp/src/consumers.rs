@@ -4,7 +4,7 @@
 //! 32 random bytes, so there is no guessing one from its digest. Every account a consumer may read is named: a consumer
 //! with none reads nothing, and one whose account was removed doesn't read it again when it is added back.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -197,9 +197,14 @@ impl Consumers {
         })
     }
 
-    /// The accounts, in lowercase, whose Trash a consumer needs synced.
-    pub fn needing_trash(&self) -> Result<BTreeSet<String>, Fault> {
-        let needing = self.all()?.into_iter().filter(|c| c.trash);
-        Ok(needing.flat_map(|c| c.accounts).map(|account| account.to_ascii_lowercase()).collect())
+    /// The accounts some consumer reads, in lowercase, and whether one of them needs the account's Trash synced.
+    pub fn accounts_read(&self) -> Result<BTreeMap<String, bool>, Fault> {
+        let mut read = BTreeMap::new();
+        for consumer in self.all()? {
+            for account in consumer.accounts {
+                *read.entry(account.to_ascii_lowercase()).or_default() |= consumer.trash;
+            }
+        }
+        Ok(read)
     }
 }

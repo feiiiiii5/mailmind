@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use mm_kernel::errors::{Failure, Problem};
-use mm_kernel::seams::Clock;
 use mm_kernel::when;
 use serde_json::{Map, Value, json};
 
@@ -128,7 +127,8 @@ pub const TOOLS: [Tool; 5] = [
                       answer for the next call, once you have dealt with its messages. Where more is true, call again \
                       at once. A message may be told twice: its number is the same. Where cursor_lost is true the \
                       cursor no longer fit, and mail may have come that isn't told here unless since was given. Give \
-                      since on every call to leave out old mail MailMind has only now read.",
+                      since on every call to leave out old mail MailMind has only now read; it goes by the date each \
+                      message gives itself.",
         takes: || {
             object(
                 json!({
@@ -342,12 +342,11 @@ fn not_there() -> Failure {
 #[derive(Debug)]
 pub struct Tools {
     mail: Arc<dyn Mail>,
-    clock: Arc<dyn Clock>,
 }
 
 impl Tools {
-    pub fn new(mail: Arc<dyn Mail>, clock: Arc<dyn Clock>) -> Tools {
-        Tools { mail, clock }
+    pub fn new(mail: Arc<dyn Mail>) -> Tools {
+        Tools { mail }
     }
 
     /// What `tool` answers `consumer`, of the accounts it may read that are still there.
@@ -365,9 +364,10 @@ impl Tools {
 
     fn accounts(&self, accounts: &[String]) -> Result<Vec<Value>, Failure> {
         let syncs = self.mail.stored().syncs(accounts)?;
+        // The last synced, where two folders play the part.
         let of = |address: &str, role: &str| -> Option<&FolderSync> {
-            let mut its = syncs.iter().filter(|sync| sync.account == address);
-            its.find(|sync| self.mail.role(address, &sync.folder) == role)
+            let its = syncs.iter().filter(|sync| sync.account == address);
+            its.filter(|sync| self.mail.role(address, &sync.folder) == role).max_by_key(|sync| &sync.synced_at)
         };
         let known = self.mail.accounts()?.into_iter().filter(|account| accounts.contains(&account.address));
         Ok(known
@@ -494,7 +494,6 @@ impl Tools {
                 cursor: cursor.as_ref(),
                 since: given.day("since")?,
                 limit: given.count("limit", 1, 200, 100)?,
-                now: self.clock.now().whole_seconds(),
             },
         )?;
         Ok(json!({

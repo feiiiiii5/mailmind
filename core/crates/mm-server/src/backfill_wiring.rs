@@ -23,14 +23,15 @@ use mm_store::Database;
 use crate::environment::Environment;
 use crate::wiring::KnownAccounts;
 
-/// What warming knows of each account, from the Directory, and whether a program that reads mail over MCP needs its
+/// What warming knows of each account, from the Directory, and whether a program reads its mail over MCP and needs its
 /// Trash: None while MAILMIND_MCP is off.
 #[derive(Debug)]
 pub(crate) struct DirectoryWarmAccounts(pub(crate) Arc<Directory>, pub(crate) Option<Arc<Consumers>>);
 
 impl WarmAccounts for DirectoryWarmAccounts {
     fn warm_accounts(&self) -> Result<Vec<WarmAccount>, Fault> {
-        let needing = crate::mcp_wiring::needing_trash(self.1.as_deref());
+        let read = crate::mcp_wiring::accounts_read(self.1.as_deref());
+        let reading = |email: &str| read.get(&email.to_ascii_lowercase()).copied();
         Ok(self
             .0
             .accounts()?
@@ -38,15 +39,16 @@ impl WarmAccounts for DirectoryWarmAccounts {
             .map(|a| WarmAccount {
                 archive_is_label_removal: Provider::of_kind(&a.kind).archive_is_label_removal,
                 asks: a.warm_folders,
-                trash: needing.contains(&a.email.to_ascii_lowercase()).then_some(a.trash),
+                trash: reading(&a.email).unwrap_or(false).then_some(a.trash),
+                read: reading(&a.email).is_some(),
                 email: a.email,
             })
             .collect())
     }
 }
 
-/// Warming, as MAILMIND_WARM_FOLDERS and each account's entry ask for it, and each Trash `consumers` need, syncing through `ingest`; a folder its
-/// server no longer has is forgotten through `folders`.
+/// Warming, as MAILMIND_WARM_FOLDERS and each account's entry ask for it, and each Trash `consumers` need, syncing
+/// through `ingest`; a folder its server no longer has is forgotten through `folders`.
 pub(crate) fn warming(
     directory: &Arc<Directory>,
     servers: &Arc<dyn MailServers>,

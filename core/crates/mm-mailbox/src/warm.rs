@@ -18,7 +18,8 @@
 //!
 //! The Trash is apart from all of that: it is synced every round where a program that reads mail over MCP needs mail that
 //! was deleted (`WarmAccount::trash`), and nowhere else, since mail deleted in another client leaves the Inbox and is
-//! in no other folder.
+//! in no other folder. What part each folder plays is learned too (`Folders::learn`), once a run, for every account such
+//! a program reads.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -29,6 +30,7 @@ use mm_kernel::log::{self, Field};
 
 use crate::folders::Folders;
 use crate::ingest::SyncError;
+use crate::ports::SessionError;
 use crate::session::{MailServers, ServerError, find_role, find_trash};
 use crate::warm_ports::{WarmAccount, WarmAccounts, WarmSync};
 
@@ -85,9 +87,11 @@ pub struct Warming {
     pause: Duration,
     /// Each account's parts' folders, once found.
     resolved: Mutex<HashMap<String, Roles>>,
+    /// The accounts whose folders' parts `folders` has learned from here.
+    learned: Mutex<BTreeSet<String>>,
     /// The rounds that warmed anything so far, which say which parts are due.
     tick: Mutex<u64>,
-    /// What forgets a folder the server no longer has, where one is bound.
+    /// What forgets a folder the server no longer has, and learns what part each plays, where one is bound.
     folders: Option<Arc<Folders>>,
 }
 
@@ -112,6 +116,7 @@ impl Warming {
             variable,
             pause,
             resolved: Mutex::new(HashMap::new()),
+            learned: Mutex::new(BTreeSet::new()),
             tick: Mutex::new(0),
             folders: None,
         }
@@ -128,6 +133,7 @@ impl Warming {
     /// go, so the next round finds which folder plays each now.
     fn gone(&self, email: &str, folder: &str) -> Result<(), Fault> {
         self.resolved.lock().map_err(|_| POISONED)?.remove(email);
+        self.learned.lock().map_err(|_| POISONED)?.remove(email);
         if let Some(folders) = &self.folders
             && let Err(fault) = folders.gone(email, folder)
         {
@@ -153,7 +159,12 @@ impl Warming {
         let warmed = self.enabled(account);
         let parts: Vec<_> = ROLES.into_iter().filter(|(role, _, _)| warmed && !known.contains_key(role)).collect();
         let trash = account.trash.as_deref().filter(|_| !known.contains_key(TRASH));
-        if parts.is_empty() && trash.is_none() {
+        let learner = self.folders.as_ref().filter(|_| account.read);
+        let learner = match learner {
+            Some(folders) if !self.learned.lock().map_err(|_| POISONED)?.contains(email) => Some(folders),
+            _ => None,
+        };
+        if parts.is_empty() && trash.is_none() && learner.is_none() {
             return Ok(known);
         }
         let mut server = match self.servers.open(email, TIMEOUT_SECONDS) {
@@ -165,7 +176,21 @@ impl Warming {
         };
         let mut found = Roles::new();
         let mut lost = None;
+        if let Some(folders) = learner {
+            match server.folders() {
+                Ok(listed) => {
+                    folders.learn(email, &listed)?;
+                    self.learned.lock().map_err(|_| POISONED)?.insert(email.clone());
+                }
+                Err(SessionError::Unreachable(class)) => lost = Some(class),
+                // Its folders go by their names until a round it doesn't refuse.
+                Err(SessionError::Failed(_)) => {}
+            }
+        }
         for (role, hints, _) in parts {
+            if lost.is_some() {
+                break;
+            }
             let folder = match find_role(&mut *server, hints) {
                 Ok(folder) => folder,
                 Err(ServerError::Unreachable(class)) => {
@@ -195,10 +220,10 @@ impl Warming {
 
     /// One warming round over the accounts warmed, of those `emails` names or of every one: each one's parts that are
     /// due, and first its Trash where that is asked for. Nothing is asked of any server, nor counted, unless some
-    /// account is warmed or asks for its Trash. A folder that fails is logged, and the round goes on.
+    /// account is warmed, asks for its Trash or is read by a program. A folder that fails is logged, and the round goes on.
     pub fn tick(&self, emails: Option<&BTreeSet<String>>) -> Result<(), Fault> {
         let accounts = self.accounts.warm_accounts()?;
-        let asks = |account: &WarmAccount| self.enabled(account) || account.trash.is_some();
+        let asks = |account: &WarmAccount| self.enabled(account) || account.trash.is_some() || account.read;
         if !accounts.iter().any(asks) {
             return Ok(());
         }

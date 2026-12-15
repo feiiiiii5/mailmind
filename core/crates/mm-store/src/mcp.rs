@@ -88,9 +88,13 @@ fn headers_at(c: &Connection, accounts: &[String], rows: &[i64]) -> rusqlite::Re
     Ok(rows.iter().filter_map(|pk| by.remove(pk)).collect())
 }
 
-fn who(c: &Connection, key: i64) -> rusqlite::Result<Option<u64>> {
-    c.prepare_cached("SELECT account, identity FROM message_identity WHERE key=?")?
-        .query_row([key], |r| Ok(witness(&r.get::<_, String>(0)?, &r.get::<_, String>(1)?)))
+/// Who `key` is, in `accounts` alone: a witness says nothing of itself, but whether a guessed one is right would say
+/// that another account is here and has the message guessed.
+fn who(c: &Connection, accounts: &[String], key: i64) -> rusqlite::Result<Option<u64>> {
+    let among = placeholders(accounts.len());
+    let given = std::iter::once(Sql::Integer(key)).chain(texts(accounts));
+    c.prepare(&format!("SELECT account, identity FROM message_identity WHERE key=? AND +account IN ({among})"))?
+        .query_row(params_from_iter(given), |r| Ok(witness(&r.get::<_, String>(0)?, &r.get::<_, String>(1)?)))
         .optional()
 }
 
@@ -137,7 +141,7 @@ fn scanned(c: &Connection, scan: &Scan<'_>) -> rusqlite::Result<Scanned> {
     above.push(Sql::Integer(i64::try_from(scan.limit).unwrap_or(i64::MAX)));
     let owed: Vec<Sql> = scan.owed.iter().map(|key| Sql::Integer(*key)).chain(texts(scan.accounts)).collect();
     Ok(Scanned {
-        witness: who(c, scan.after)?,
+        witness: who(c, scan.accounts, scan.after)?,
         newest,
         above: slots(
             c,
@@ -202,7 +206,7 @@ impl StoredMail for Database {
 
     fn scan(&self, scan: &Scan<'_>) -> Result<Scanned, Fault> {
         if scan.accounts.is_empty() {
-            return self.read(|c| Ok(Scanned { witness: who(c, scan.after)?, ..Scanned::default() }));
+            return Ok(Scanned::default());
         }
         self.read(|c| {
             // One transaction, so a message moved between two statements is in neither place or both, never missed.
@@ -234,6 +238,17 @@ impl StoredMail for Database {
 }
 
 impl Database {
+    /// Whether the body of the copy at `pk` is stored, so reading it asks its server for nothing.
+    pub fn mcp_body_stored(&self, pk: i64) -> Result<bool, Fault> {
+        self.read(|c| {
+            c.prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM messages m JOIN bodies b ON b.message_pk=m.pk \
+                 WHERE m.pk=? AND m.body_fetched=1 AND length(b.raw) > 0)",
+            )?
+            .query_row([pk], |r| r.get(0))
+        })
+    }
+
     /// What `spec` finds in `accounts`, the best match first, or the newest where it names no words. None for a query
     /// the index won't take.
     pub fn mcp_search(

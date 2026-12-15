@@ -111,7 +111,7 @@ pub struct Scan<'a> {
 /// What a scan finds, all of it as it stood at one moment.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Scanned {
-    /// Who the key `after` is (`arrivals::witness`), None where there is no such key.
+    /// Who the key `after` is (`arrivals::witness`), None where `accounts` have no such key.
     pub witness: Option<u64>,
     /// The accounts' newest key and who it is, None where they have none.
     pub newest: Option<(i64, u64)>,

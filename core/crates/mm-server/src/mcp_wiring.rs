@@ -6,8 +6,9 @@
 //! takes a draft in hand; its body is fetched as a prefetch does, from a folder opened read-only, which marks nothing
 //! read.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use mm_accounts::Directory;
 use mm_accounts::ports::{AccountChange, AccountEvents};
@@ -33,8 +34,14 @@ use tokio::sync::Semaphore;
 use crate::bound::ListedRoles;
 
 const TAG: &str = "mcp";
-/// Requests answered at once; another waits. Each can hold an account's connection as its body comes down.
-const AT_ONCE: usize = 4;
+const POISONED: Fault = Fault::new("PoisonedLock");
+/// Requests answered at once; another waits.
+const AT_ONCE: usize = 8;
+/// Of those, how many may fetch a body from a mail server: each may wait a minute and more on one that doesn't answer,
+/// and the rest, which read only what is stored, mustn't wait for it too.
+const FETCHES: usize = 4;
+/// How long one more fetch waits for another to end, less than a request waits for its turn (`mcp_door`).
+const FETCH_WAIT: Duration = Duration::from_secs(5);
 
 /// What the door (`mcp_door`) answers with: None in an App while MAILMIND_MCP is off.
 #[derive(Debug)]
@@ -63,12 +70,67 @@ impl Mcp {
     pub(crate) fn assemble(parts: McpParts, consumers: Arc<Consumers>) -> Mcp {
         let McpParts { database, directory, folders, fetch, clock, zone } = parts;
         let trail = Arc::new(McpRecords::new(database.clone(), clock.clone()));
-        let mail = Arc::new(ServedMail { database, directory, fetch, roles: ListedRoles(folders), zone });
+        let roles = ServedRoles { listed: ListedRoles(folders), directory: directory.clone() };
+        let mail = Arc::new(ServedMail { database, directory, fetch, fetches: Fetches::default(), roles, zone });
         Mcp {
             consumers,
-            protocol: Arc::new(Protocol::new(Tools::new(mail, clock), trail, env!("CARGO_PKG_VERSION"))),
+            protocol: Arc::new(Protocol::new(Tools::new(mail), trail, env!("CARGO_PKG_VERSION"))),
             room: Arc::new(Semaphore::new(AT_ONCE)),
         }
+    }
+}
+
+/// The part each folder plays: as its server's LIST said last, and Trash for the one the account names, which is the one
+/// its mail is deleted to whatever the server calls it.
+#[derive(Debug)]
+struct ServedRoles {
+    listed: ListedRoles,
+    directory: Arc<Directory>,
+}
+
+impl FolderRoles for ServedRoles {
+    fn role(&self, account: &str, folder: &str) -> String {
+        let listed = self.listed.role(account, folder);
+        let named = || matches!(self.directory.get(account), Ok(Some(its)) if its.trash == folder);
+        if listed == "custom" && named() { "trash".to_owned() } else { listed }
+    }
+
+    fn role_by_name(&self, folder: &str) -> String {
+        self.listed.role_by_name(folder)
+    }
+}
+
+/// The bodies being fetched now.
+#[derive(Debug, Default)]
+struct Fetches {
+    going: Mutex<usize>,
+    ended: Condvar,
+}
+
+/// One of them, until it drops.
+struct Fetch<'a>(&'a Fetches);
+
+impl Fetches {
+    /// A place among them, waited for as long as `FETCH_WAIT`.
+    fn begin(&self) -> Result<Fetch<'_>, Failure> {
+        let going = self.going.lock().map_err(|_| POISONED)?;
+        let (mut going, waited) =
+            self.ended.wait_timeout_while(going, FETCH_WAIT, |going| *going >= FETCHES).map_err(|_| POISONED)?;
+        if waited.timed_out() {
+            let said = "other messages are still being fetched from their mail servers: ask again in a moment";
+            return Err(Problem::new(Kind::Busy, said).into());
+        }
+        *going += 1;
+        Ok(Fetch(self))
+    }
+}
+
+impl Drop for Fetch<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut going) = self.0.going.lock() {
+            *going -= 1;
+        }
+        self.0.ended.notify_one();
     }
 }
 
@@ -78,7 +140,8 @@ struct ServedMail {
     database: Arc<Database>,
     directory: Arc<Directory>,
     fetch: Arc<dyn BodyFetch>,
-    roles: ListedRoles,
+    fetches: Fetches,
+    roles: ServedRoles,
     /// A date in a query that names no zone is in this one, as it is in the page's own search.
     zone: Arc<dyn Zone>,
 }
@@ -105,7 +168,10 @@ impl Mail for ServedMail {
 
     fn open(&self, accounts: &[String], key: i64) -> Result<Option<Opened>, Failure> {
         let Some((row, _)) = self.database.newest_copy(accounts, key)? else { return Ok(None) };
-        let Some(raw) = self.fetch.fetch(row).map_err(failure_of)? else { return Ok(None) };
+        let fetching = if self.database.mcp_body_stored(row)? { None } else { Some(self.fetches.begin()?) };
+        let fetched = self.fetch.fetch(row);
+        drop(fetching);
+        let Some(raw) = fetched.map_err(failure_of)? else { return Ok(None) };
         if raw.is_empty() {
             return Err(Problem::new(Kind::Unreachable, "its mail server didn't give this message").into());
         }
@@ -129,15 +195,15 @@ impl Mail for ServedMail {
     }
 }
 
-/// The accounts, in lowercase, whose Trash a consumer needs. None when who they are can't be read: the round goes on.
-pub(crate) fn needing_trash(consumers: Option<&Consumers>) -> BTreeSet<String> {
-    let needing = consumers.map(Consumers::needing_trash).transpose();
-    needing
-        .unwrap_or_else(|fault| {
-            log::warning(TAG, "which accounts' Trash to sync couldn't be read", &[], Some(fault.class));
-            None
-        })
-        .unwrap_or_default()
+/// The accounts a consumer reads, in lowercase, and whether its Trash is needed. None when who they are can't be read:
+/// the round goes on.
+pub(crate) fn accounts_read(consumers: Option<&Consumers>) -> BTreeMap<String, bool> {
+    let read = consumers.map(Consumers::accounts_read).transpose();
+    read.unwrap_or_else(|fault| {
+        log::warning(TAG, "which accounts programs read couldn't be read", &[], Some(fault.class));
+        None
+    })
+    .unwrap_or_default()
 }
 
 /// What happened to an account, heard by whoever heard it before, and an account removed then taken from every
