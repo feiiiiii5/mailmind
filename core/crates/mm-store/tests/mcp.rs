@@ -184,6 +184,8 @@ fn a_scan_gives_the_keys_above_with_those_gone_and_those_on_their_way_out() {
     assert_eq!(found.owed.iter().map(|slot| slot.key).collect::<Vec<_>>(), [1, 5], "another account's is not told");
     assert_eq!(found.newest.unwrap(), (5, mm_mcp::arrivals::witness(ADA, "<5@x>")));
     assert_eq!(found.witness, Some(mm_mcp::arrivals::witness(ADA, "<1@x>")));
+    let theirs = world.database.scan(&Scan { after: 3, ..scan.clone() }).unwrap();
+    assert_eq!(theirs.witness, None, "who another account's key is, right or wrong, isn't told");
     let some = world.database.scan(&Scan { limit: 1, owed: &[], ..scan.clone() }).unwrap();
     assert_eq!(some.above.len(), 1);
     // Dated since 300: message 4, and 5, which has no copy to read a date of.
@@ -200,7 +202,7 @@ fn mail_deleted_in_another_client_is_told_once_its_trash_is_read() {
     let world = world();
     let accounts = of(&[ADA]);
     let ask = |cursor: Option<&Cursor>| {
-        since(&*world.database, Asked { accounts: &accounts, cursor, since: None, limit: 50, now: NOW }).unwrap()
+        since(&*world.database, Asked { accounts: &accounts, cursor, since: None, limit: 50 }).unwrap()
     };
     let start = ask(None).cursor;
     world.run(

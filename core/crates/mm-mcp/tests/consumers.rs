@@ -5,7 +5,7 @@
 
 mod fakes;
 
-use fakes::{ADA, BOB, add, consumers, said, set};
+use fakes::{ADA, BOB, add, consumers, said};
 
 #[test]
 fn a_token_finds_its_consumer_and_no_other_does() {
@@ -63,9 +63,11 @@ fn a_consumer_reads_only_accounts_that_are_there() {
 fn only_a_consumer_that_asks_for_deleted_mail_has_the_trash_synced() {
     let (_, consumers) = consumers();
     add(&consumers, "notes", "a", &[BOB], false).unwrap();
-    assert_eq!(consumers.needing_trash().unwrap(), set(&[]));
+    let read = |of: &[(&str, bool)]| of.iter().map(|(a, t)| ((*a).to_owned(), *t)).collect();
+    assert_eq!(consumers.accounts_read().unwrap(), read(&[(BOB, false)]));
     add(&consumers, "watcher", "b", &["Ada@example.test"], true).unwrap();
-    assert_eq!(consumers.needing_trash().unwrap(), set(&[ADA]));
+    add(&consumers, "other", "c", &[ADA], false).unwrap();
+    assert_eq!(consumers.accounts_read().unwrap(), read(&[(ADA, true), (BOB, false)]));
 }
 
 #[test]

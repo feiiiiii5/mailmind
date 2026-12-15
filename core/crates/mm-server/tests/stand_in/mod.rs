@@ -106,6 +106,8 @@ pub struct State {
     pub selects_refused: usize,
     /// LIST is refused.
     pub lists_refused: bool,
+    /// What LIST marks a folder of this name as, `\\Trash` say.
+    pub marked: BTreeMap<String, &'static str>,
     /// What the login answer lists beside IMAP4rev1: UNSELECT, ENABLE and CONDSTORE, say.
     pub offers: Vec<&'static str>,
 }
@@ -428,9 +430,12 @@ impl Connection {
             "LIST" => {
                 let mut said = String::new();
 
-                for (_, name) in self.held().folders.keys().filter(|(u, _)| *u == user) {
-                    said.push_str(&format!("* LIST (\\HasNoChildren) \"/\" \"{name}\"\r\n"));
+                let state = self.held();
+                for (_, name) in state.folders.keys().filter(|(u, _)| *u == user) {
+                    let mark = state.marked.get(name).map(|mark| format!(" {mark}")).unwrap_or_default();
+                    said.push_str(&format!("* LIST (\\HasNoChildren{mark}) \"/\" \"{name}\"\r\n"));
                 }
+                drop(state);
                 said.push_str(&format!("{tag} OK\r\n"));
                 self.say(said.as_bytes())?;
             }

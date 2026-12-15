@@ -15,6 +15,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::Request;
 use mm_kernel::seams::Secret;
+use mm_mailbox::gates::{Priority, Wait};
 use mm_mcp::consumers::New;
 use mm_server::app::{Assembly, Mode};
 use mm_server::environment::{Environment, Settings};
@@ -388,4 +389,77 @@ fn a_token_revoked_opens_nothing_from_the_next_request() {
     assert_eq!(door.post(&[], &ping()).status, 200);
     world.app.mcp.as_ref().unwrap().consumers.revoke("watcher").unwrap();
     assert_eq!(door.post(&[], &ping()).status, 401);
+}
+
+#[test]
+fn a_folders_part_is_known_with_no_page_ever_open_whatever_its_server_calls_it() {
+    let imap = Imap::start();
+    for (folder, mark) in [("Papierkorb", "\\Trash"), ("Gesendet", "\\Sent")] {
+        imap.held().marked.insert(folder.to_owned(), mark);
+    }
+    for who in [ADA, BEA] {
+        imap.add(who, "INBOX", [(1, note(1))]);
+        imap.add(who, "Papierkorb", []);
+        imap.add(who, "Gesendet", [(1, note(2))]);
+    }
+    // Bea's program doesn't ask for the Trash, and her Sent is synced by the variable.
+    let world = stand_in::world(imap, &[ADA, BEA], &[("MAILMIND_MCP", "1"), ("MAILMIND_WARM_FOLDERS", BEA)]);
+    admit(&world.app, &[ADA], true);
+    let token = Secret::new("bea".to_owned());
+    let reads = [BEA.to_owned()];
+    let bea = New { id: "c2", name: "other", token: &token, accounts: &reads, trash: false, created: "now" };
+    world.app.mcp.as_ref().unwrap().consumers.add(&bea).unwrap();
+    let door = serve_app(&world.app);
+    world.imap.add(ADA, "Papierkorb", [(1, note(3))]);
+    (0..3).for_each(|_| world.app.syncing.sync_guarded(None));
+    let told = door.call("new_mail", json!({"since": "2026-01-01"})).unwrap();
+    let parts = |told: &Value| -> Vec<(String, String)> {
+        let text = |value: &Value| value.as_str().unwrap().to_owned();
+        let all = told["messages"].as_array().unwrap().iter();
+        all.map(|one| (text(&one["folder"]), text(&one["folder_role"]))).collect()
+    };
+    assert!(parts(&told).contains(&("Papierkorb".to_owned(), "trash".to_owned())), "{:?}", parts(&told));
+    assert!(told["accounts"][0]["trash_synced_at"].is_string());
+    let params = json!({"name": "new_mail", "arguments": {"since": "2026-01-01"}});
+    let asked = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params});
+    let hers =
+        door.post(&[("Authorization", Some("Bearer bea"))], &asked).json()["result"]["structuredContent"].clone();
+    assert!(parts(&hers).contains(&("Gesendet".to_owned(), "sent".to_owned())), "{:?}", parts(&hers));
+}
+
+#[test]
+fn mail_servers_that_dont_answer_hold_up_the_bodies_asked_of_them_and_nothing_else() {
+    let world = world();
+    admit(&world.app, &[ADA], false);
+    let door = serve_app(&world.app);
+    let plans = numbers(&door.call("search_mail", json!({"query": "subject:plans"})).unwrap())[0];
+    let (held, holding) = std::sync::mpsc::channel();
+    let (go, gone) = std::sync::mpsc::channel::<()>();
+    let gates = world.app.gates.clone();
+    std::thread::scope(|scope| {
+        // Ada's server is at something that doesn't end, so each body asked of it waits.
+        scope.spawn(move || {
+            let mut job = || {
+                held.send(()).unwrap();
+                _ = gone.recv();
+            };
+            gates.run(ADA, Priority::Interactive, Wait::Ever, &mut job).unwrap();
+        });
+        holding.recv().unwrap();
+        let door = &door;
+        let reads: Vec<_> =
+            (0..6).map(|_| scope.spawn(move || door.call("read_message", json!({"message": plans})))).collect();
+        std::thread::sleep(Duration::from_millis(500));
+        let asked = std::time::Instant::now();
+        door.call("new_mail", json!({"since": "2026-01-01"})).unwrap();
+        let stored = numbers(&door.call("search_mail", json!({"query": "subject:note"})).unwrap())[0];
+        assert!(asked.elapsed() < Duration::from_secs(3), "what is stored is told at once");
+        assert_eq!(door.call("read_message", json!({"message": stored})).unwrap()["message"], stored);
+        std::thread::sleep(Duration::from_secs(6));
+        go.send(()).unwrap();
+        let read: Vec<_> = reads.into_iter().map(|one| one.join().unwrap()).collect();
+        assert_eq!(read.iter().filter(|one| one.is_ok()).count(), 4, "{read:?}");
+        let turned_away = read.into_iter().filter_map(Result::err).all(|said| said.contains("ask again in a moment"));
+        assert!(turned_away);
+    });
 }

@@ -7,7 +7,7 @@ mod fakes;
 
 use std::sync::Arc;
 
-use fakes::{ADA, BOB, Frozen, Post, Trail, header};
+use fakes::{ADA, BOB, Post, Trail, header};
 use mm_mcp::ports::Header;
 use mm_mcp::protocol::{Headers, LEGACY, MODERN, Protocol, Reply};
 use mm_mcp::tools::{TOOLS, Tools};
@@ -22,7 +22,7 @@ struct World {
 fn world() -> World {
     let (post, trail) = (Arc::new(Post::default()), Arc::new(Trail::default()));
     *post.accounts.lock().unwrap() = vec![ADA.to_owned(), BOB.to_owned()];
-    let protocol = Protocol::new(Tools::new(post.clone(), Arc::new(Frozen)), trail.clone(), "0.0.0");
+    let protocol = Protocol::new(Tools::new(post.clone()), trail.clone(), "0.0.0");
     World { post, trail, protocol }
 }
 

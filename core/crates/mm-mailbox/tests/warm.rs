@@ -180,7 +180,7 @@ impl WarmAccounts for World {
 }
 
 fn account(email: &str, asks: bool, gmail: bool) -> WarmAccount {
-    WarmAccount { email: email.to_owned(), asks, archive_is_label_removal: gmail, trash: None }
+    WarmAccount { email: email.to_owned(), asks, archive_is_label_removal: gmail, trash: None, read: false }
 }
 
 /// Accounts asking to be warmed, each over a server answering as `answers` says, and the variable unset.

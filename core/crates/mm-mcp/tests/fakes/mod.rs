@@ -110,7 +110,7 @@ impl StoredMail for Stored {
             _ => true,
         };
         Ok(Scanned {
-            witness: kept.get(&scan.after).map(who),
+            witness: its.iter().find(|(key, _)| **key == scan.after).map(|(_, one)| who(one)),
             newest: its.last().map(|(key, one)| (**key, who(one))),
             above: its
                 .iter()
