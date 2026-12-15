@@ -707,6 +707,10 @@ from invites in any folder. Everything else waits for you to ask, or for one of 
   than the inbox — throttled, bounded, and never delaying new mail. Warming reads only a
   folder's newest mail, so opening the folder still reads the rest, and so does opening one
   whose first sync failed.
+- **Other programs can read your mail, if you let them.** With `MAILMIND_MCP=1` the server offers it over the Model
+  Context Protocol: an assistant or a script of yours lists the accounts you gave it, searches them, reads a message or a
+  conversation and follows what is new, on any mail server MailMind reads. It can change nothing, each program has a
+  token you can revoke, and it works on this machine alone. [docs/mcp.md](docs/mcp.md) says how to connect one.
 - **A UI that stays responsive during IMAP work** — folder badges are cached and
   invalidated on real mutations, the Curate drawer reads the local DB instead of
   scanning every inbox, and adding your first account starts a sync immediately
@@ -1137,6 +1141,7 @@ Syncing, summaries, the expiry rules and the reconcile run by themselves while t
 | `MAILMIND_MODEL` | Override the Claude model (default `claude-opus-5-5`), e.g. `claude-haiku-5-5`, over the one chosen in Settings. Ignored while another AI provider is chosen. |
 | `ANTHROPIC_BASE_URL` | Send API calls somewhere other than `https://api.anthropic.com` (a proxy). It is held to the rules a URL chosen in Settings is: https, or plain http only to 127.0.0.1, ::1 or localhost; a port from 1 to 65535 where it names one, never an empty one (`https://proxy.example.test:/`); no user, password, query or fragment; and no IPvFuture or zone in brackets (`https://[fe80::1%25en0]/`). One that breaks them sends nothing: Claude is unreachable. |
 | `MAILMIND_WARM_FOLDERS=1` | Also sync each account's Drafts / Archive / Sent alongside INBOX, so search and threading cover more than the inbox. Off by default; set to `1` (or `all`) for every account, or a comma-separated list of addresses. |
+| `MAILMIND_MCP=1` | Let the programs `mailmind-server mcp add` gave a token read your mail at `/mcp` ([docs/mcp.md](docs/mcp.md)). Off by default, and never on in a webmail install or the Mac app. |
 | `MAILMIND_RECONCILE_SECS` | Target seconds for one full ghost-prune cycle across all accounts (default `1800`; `0` disables). |
 | `MAILMIND_EXPIRE_SECS` | Seconds between expiry-rule passes (default `3600`; `0` disables). Never runs read-only. |
 | `MAILMIND_NO_DRAFT_TICK=1` | Disable the background reply pre-drafter (also implied by read-only). |
@@ -1154,7 +1159,7 @@ Syncing, summaries, the expiry rules and the reconcile run by themselves while t
 | `MAILMIND_MAIL_SMTP_PORT` | That host's SMTP submission port, TLS from the first byte. Default `465`. |
 | `MAILMIND_DB_KEY` | The key the database is encrypted with, as 64 hex digits, in place of the one in the Keychain. For the tests, the demo and a computer with no Keychain; set, the Keychain is never asked. Anyone who has it can read your database, so keep it out of shell profiles and history. |
 
-A switch (`MAILMIND_NOSYNC`, the `MAILMIND_NO_*` ones, and `MAILMIND_WARM_FOLDERS` when
+A switch (`MAILMIND_NOSYNC`, `MAILMIND_MCP`, the `MAILMIND_NO_*` ones, and `MAILMIND_WARM_FOLDERS` when
 it lists no addresses) is on for `1`, `true`, `yes` or `on` and off for `0`, `false`, `no`, `off` or nothing,
 in any case. A value a variable doesn't take reads
 as the side that writes, sends or spends less: `MAILMIND_NOSYNC` turns read-only on, `MAILMIND_NO_DRAFT_TICK`

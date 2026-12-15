@@ -144,6 +144,32 @@ none of this: the opened message says `images_allowed`, its body and its frame h
 with `images=1` itself. Only an exact address is kept, never a domain, and a message with no sender address is never allowed.
 The composer's quote (`QuoteFrame`) is a srcdoc with an empty `sandbox`, which inherits the page's policy.
 
+## Programs that read mail: MCP
+
+`/mcp` ([MCP](mcp.md)) is the one path that isn't the page's. `Server::run` answers it before the perimeter's POST checks, which
+it couldn't pass: a program has no CSRF token and no Origin. `mcp_door` asks this of a request in their place, before
+its body is read:
+
+- **It is off** unless `MAILMIND_MCP` is on, and then only in an App of a person's own machine: never in the webmail,
+  nor in the Mac app's process, which opens no port.
+- **The Host is this machine's**, and a request a browser marks as another site's, by its Origin or `Sec-Fetch-Site`, is
+  refused (`perimeter::refuse_get`), as is one by the public name: a program on another computer can't ask.
+- **A bearer token** of 32 random bytes, one for each program. The database keeps its SHA-256 alone. A page in a browser
+  knows none, and could send none without a preflight, which is refused with no CORS header.
+- **The type is `application/json`**, its body at most 1 MB, come within 10 seconds.
+
+A token opens the accounts it was given and no others. An account it doesn't read is answered as one that isn't there,
+so a program can't learn of it; an account removed leaves every program, and one added again under its address is read
+by none until it is given again. A new account is read by no program. `mailmind-server mcp` is the only way to make a
+token, so no page and no program can. It writes one in the clear, to a new file only its owner can read (0600), since the
+program needs it; whoever can read that file can read that mail, as whoever runs as you could.
+
+A tool reads and never writes: folders are opened read-only (`EXAMINE`, `BODY.PEEK[]`), and a draft is never taken in hand. What a
+sender wrote is under `untrusted` in an answer, but nothing can keep the program's own model from following it. What a program does
+with the mail is its own affair, sending it to an AI provider included: AI mode doesn't govern it. Each call is recorded
+before it is answered, by the program and the tool, for 30 days, and one that can't be recorded isn't answered. The log
+says that a request was refused or failed, never whose or what was asked.
+
 ## Networked use
 
 On a person's computer the server answers on 127.0.0.1 alone. A webmail install ([installing](installing.md)) is
@@ -326,7 +352,8 @@ Keychain access goes through `login_keychain` and `/usr/bin/security`: a secret 
 never on a command line another program can read, and each write is read back, since `security -i` doesn't say when one
 failed. A key is made only where the Keychain holds none and there is no database yet (`database_version::key`): a
 database that is there with no key stays unread, since a key made for it would open nothing. MailMind writes no secret
-to a log or terminal, nor to a file in the clear.
+to a log or terminal, nor to a file in the clear, but for the token `mailmind-server mcp add` makes
+([MCP](#programs-that-read-mail-mcp)).
 `MAILMIND_DB_KEY` (64 hex digits) stands in for the Keychain: for the tests, a demo's home
 and a computer with no Keychain.
 
@@ -347,7 +374,7 @@ read. A Keychain that won't answer stops the start, and so does one with no key 
 words that say so (`database_version`), which the Mac app's window shows as they are.
 
 Nothing of a person's is in a plaintext file beside the database: the rule book, the saved views and the snippets are
-`documents` in it, and the audit trails `audit_events`. A person's data goes in the database, never in a
+`documents` in it, as are the programs that may read mail, and the audit trails `audit_events`. A person's data goes in the database, never in a
 new file beside it.
 
 The browser keeps nothing of a person's either. It writes every URL a tab goes to into its history, in plaintext, and may

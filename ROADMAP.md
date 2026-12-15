@@ -16,6 +16,10 @@ L = a week-plus.
 The server is `core/crates/mm-server` ([docs/clients.md](docs/clients.md)); the Python app it replaced was removed on
 2026-12-04, with its command line and the test suites that had it as their subject. What that left undone is here.
 
+- **Mail for other programs, in every client** · high value · effort L · [#119](https://github.com/lanterno/mailmind/issues/119) — `mailmind-server`
+  answers MCP's reading tools (`mm-mcp`, [docs/mcp.md](docs/mcp.md)). Still missing: the Mac app offering them, which needs
+  a port or a socket of its own since it opens none, with who may read kept in its Settings; tools that file or draft, each
+  asked for apart when a token is made; and Android and the desktop shells.
 - **Maintenance the command line did** · low value · effort S · [#87](https://github.com/lanterno/mailmind/issues/87) — Nothing moves every account's
   password into the Keychain at once, says whether each credential resolves without a sync, or shows AI spending by
   day as a table. Decide which are wanted, as subcommands of `mailmind-server` (as `db compact` and `db rethread`
