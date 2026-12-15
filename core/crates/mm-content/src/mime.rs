@@ -19,8 +19,8 @@ use mail_parser::{HeaderName, Message, MessageParser, MessagePart, PartFlags};
 
 use walk::{Node, Walk};
 
-pub use fields::{Fields, ReadBefore, fields, has_invite, text_body};
-pub use indexed::{body_text_of, snippet_of};
+pub use fields::{Fields, ReadBefore, fields, has_invite, text_body, tidied};
+pub use indexed::{FTS_CAP, body_text_of, snippet_of};
 
 /// A part a reader is offered: a file, an attached email, a picture the text shows, or an invite.
 #[derive(Debug, Clone, PartialEq, Eq)]

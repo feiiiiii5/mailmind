@@ -10,8 +10,8 @@ use regex::Regex;
 use super::Parsed;
 use super::fields::{COMMENT, TAG, unescape, visible};
 
-/// Of one body's text, what is indexed.
-const FTS_CAP: usize = 100_000;
+/// Of one body's text, the characters indexed.
+pub const FTS_CAP: usize = 100_000;
 /// Of a snippet, the characters kept.
 const SNIPPET_CHARS: usize = 280;
 /// How many JSON-LD blocks one text loses at most.
