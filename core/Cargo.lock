@@ -1370,6 +1370,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mm-mcp"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "mm-kernel",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "mm-net"
 version = "0.1.0"
 dependencies = [
