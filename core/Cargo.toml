@@ -18,6 +18,8 @@ mm-content = { path = "crates/mm-content" }
 mm-fixtures = { path = "crates/mm-fixtures" }
 mm-curation = { path = "crates/mm-curation" }
 mm-discovery = { path = "crates/mm-discovery" }
+# MailMind as an MCP server (#119): its tools, and who may call them.
+mm-mcp = { path = "crates/mm-mcp" }
 mm-attention = { path = "crates/mm-attention" }
 mm-mailbox = { path = "crates/mm-mailbox" }
 mm-net = { path = "crates/mm-net" }
