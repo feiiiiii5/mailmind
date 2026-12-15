@@ -219,12 +219,27 @@ const COLUMNS: &str = "m.pk,m.message_key,m.uid,m.account,m.folder,m.from_addr,m
                        m.snippet,m.seen,m.flagged,m.has_attach,m.is_junk,m.bucket,m.thread_id,s.importance,s.category,\
                        s.action";
 
+/// Whose mail a search looks in.
+#[derive(Clone, Copy)]
+enum Within<'a> {
+    Every,
+    One(&'a str),
+    /// These accounts' alone: with none, it finds nothing.
+    Among(&'a [String]),
+}
+
+impl<'a> From<Option<&'a str>> for Within<'a> {
+    fn from(account: Option<&'a str>) -> Within<'a> {
+        account.filter(|a| !a.is_empty()).map_or(Within::Every, Within::One)
+    }
+}
+
 /// What a search asks of each copy, as SQL: what it matches in the index, if it matches words, and the rest as ` AND`
 /// clauses with their parameters. The copies in the folders playing the parts in `apart` are left out.
 fn search_where(
     c: &Connection,
     spec: &QuerySpec,
-    account: Option<&str>,
+    within: Within<'_>,
     thread: Option<&str>,
     apart: &[&str],
     roles: &dyn FolderRoles,
@@ -233,9 +248,17 @@ fn search_where(
     let mut wheres = visible(wheres);
     // On its way out by a queued move.
     wheres.push("m.pending_removal IS NULL".to_owned());
-    if let Some(account) = account.filter(|a| !a.is_empty()) {
-        wheres.push("m.account = ?".to_owned());
-        params.push(Sql::Text(account.to_owned()));
+    match within {
+        Within::Every => {}
+        Within::One(account) => {
+            wheres.push("m.account = ?".to_owned());
+            params.push(Sql::Text(account.to_owned()));
+        }
+        Within::Among([]) => wheres.push("0=1".to_owned()),
+        Within::Among(accounts) => {
+            wheres.push(format!("m.account IN ({})", placeholders(accounts.len())));
+            params.extend(accounts.iter().map(|account| Sql::Text(account.clone())));
+        }
     }
     if let Some(thread) = thread {
         wheres.push("m.thread_id = ?".to_owned());
@@ -282,12 +305,12 @@ const ORDER_COLUMNS: &str = "m.pk,m.message_key,m.ts";
 fn order_in(
     c: &Connection,
     spec: &QuerySpec,
-    account: Option<&str>,
+    within: Within<'_>,
     thread: Option<&str>,
     apart: &[&str],
     roles: &dyn FolderRoles,
 ) -> rusqlite::Result<Vec<i64>> {
-    let (matched, where_sql, params) = search_where(c, spec, account, thread, apart, roles)?;
+    let (matched, where_sql, params) = search_where(c, spec, within, thread, apart, roles)?;
     let (in_all, in_all_params) = in_folders_playing(c, roles, &["all"])?;
     match matched {
         Some(matched) => {
@@ -320,14 +343,14 @@ fn order_in(
 fn search_in(
     c: &Connection,
     spec: &QuerySpec,
-    account: Option<&str>,
+    within: Within<'_>,
     limit: i64,
     offset: i64,
     thread: Option<&str>,
     apart: &[&str],
     roles: &dyn FolderRoles,
 ) -> rusqlite::Result<Vec<Found>> {
-    let (matched, where_sql, params) = search_where(c, spec, account, thread, apart, roles)?;
+    let (matched, where_sql, params) = search_where(c, spec, within, thread, apart, roles)?;
     let (in_all, in_all_params) = in_folders_playing(c, roles, &["all"])?;
     match matched {
         Some(matched) => {
@@ -361,10 +384,25 @@ fn search_in(
     }
 }
 
+/// A page of what `spec` finds in `accounts`, as the copy each result shows, by row number, and one more where there are
+/// more.
+pub(crate) fn rows_among(
+    c: &Connection,
+    spec: &QuerySpec,
+    accounts: &[String],
+    limit: usize,
+    offset: usize,
+    roles: &dyn FolderRoles,
+) -> rusqlite::Result<Vec<i64>> {
+    let number = |n: usize| i64::try_from(n).unwrap_or(i64::MAX / 4);
+    let found = search_in(c, spec, Within::Among(accounts), number(limit), number(offset), None, &[], roles)?;
+    Ok(found.into_iter().map(|one| one.pk).collect())
+}
+
 /// Each of `pks` the search asked still finds, as it stands now, in their order: None for one it no longer finds
 /// (filed off where it looks, read where it asks for unread mail, or on its way out).
 fn found_in(c: &Connection, spec: &QuerySpec, at: &Searched<'_>, pks: &[i64]) -> rusqlite::Result<Vec<Option<Found>>> {
-    let (matched, where_sql, params) = search_where(c, spec, at.account, at.thread, at.apart, at.roles)?;
+    let (matched, where_sql, params) = search_where(c, spec, at.account.into(), at.thread, at.apart, at.roles)?;
     let among = placeholders(pks.len());
     let values = pks.iter().map(|pk| Sql::Integer(*pk));
     let read: Vec<Found> = match matched {
@@ -419,7 +457,7 @@ impl SearchIndex for DiscoveryStore {
         apart: &[&str],
         roles: &dyn FolderRoles,
     ) -> Result<Option<Vec<Found>>, Fault> {
-        self.db.read(|c| Ok(search_in(c, spec, account, limit, offset, thread, apart, roles).ok()))
+        self.db.read(|c| Ok(search_in(c, spec, account.into(), limit, offset, thread, apart, roles).ok()))
     }
 
     fn search_order(
@@ -431,7 +469,7 @@ impl SearchIndex for DiscoveryStore {
         roles: &dyn FolderRoles,
     ) -> Result<Option<Vec<i64>>, Fault> {
         // Every page at once, in the same order: only the copies' row numbers, not what a page shows of each.
-        self.db.read(|c| Ok(order_in(c, spec, account, thread, apart, roles).ok()))
+        self.db.read(|c| Ok(order_in(c, spec, account.into(), thread, apart, roles).ok()))
     }
 
     fn found(&self, spec: &QuerySpec, at: &Searched<'_>, pks: &[i64]) -> Result<Option<Vec<Option<Found>>>, Fault> {

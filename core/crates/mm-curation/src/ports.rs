@@ -139,7 +139,8 @@ pub trait Conditions: Send + Sync + fmt::Debug {
 
 /// The audit trails, as the page reads them.
 pub trait AuditTrail: Send + Sync + fmt::Debug {
-    /// The newest `n` records of every trail, newest first, and whether there are older ones.
+    /// The newest `n` records of what was done to the mail, newest first, and whether there are older ones. A program
+    /// that read it over MCP has a trail of its own, which isn't among them.
     fn newest(&self, n: i64) -> Result<(Vec<Value>, bool), Fault>;
 }
 
