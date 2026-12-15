@@ -11,7 +11,8 @@
 //! first, `db compact` and `db rethread` are the database's upkeep, `db snapshot` takes a checked copy of it, and each
 //! asks it of every webmail person's database with `--all-people` (`db_command`), `mailmind-server page-limits`
 //! prints the limits the page holds a person to (`page_limits`), and `mailmind-server seal ITEM` seals one of an
-//! install's secrets from standard input (`seal_command`). `mailmind-server pdf-pages` is the server started again by
+//! install's secrets from standard input (`seal_command`), and `mailmind-server mcp` says which programs may read mail
+//! over MCP, which the server answers where MAILMIND_MCP is on (`mcp_command`). `mailmind-server pdf-pages` is the server started again by
 //! itself to draw one PDF's first pages for its preview (`pdf_pages`), never a person's to run.
 
 use std::io::Write;
@@ -59,6 +60,12 @@ fn main() -> ExitCode {
     {
         return mm_server::seal_command::main(rest);
     }
+    // `mailmind-server mcp add|list|revoke …`: which programs may read mail over MCP.
+    if let Some((mcp, rest)) = args.split_first()
+        && mcp == "mcp"
+    {
+        return mm_server::mcp_command::main(rest);
+    }
     // `mailmind-server page-limits [--json]`: web/src/lib/api/limits.gen.ts, as `just gen-api` writes it, or the same
     // as JSON, which the Mac app's types are written from.
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
@@ -78,7 +85,8 @@ fn main() -> ExitCode {
         Some(Err(_)) => {
             eprintln!(
                 "usage: mailmind-server [port], mailmind-server db check-upgrade|compact|rethread|snapshot …, \
-                 mailmind-server page-limits [--json] or mailmind-server seal ITEM [--replace] [--random]"
+                 mailmind-server page-limits [--json], mailmind-server seal ITEM [--replace] [--random] or \
+                 mailmind-server mcp add|list|revoke …"
             );
             return ExitCode::from(2);
         }
@@ -129,6 +137,9 @@ async fn serve(port: u16) -> Result<(), String> {
     let stop = Arc::new(stop);
     stop_on_signals(&stop);
     eprintln!("MailMind at http://127.0.0.1:{port}");
+    if app.mcp.is_some() {
+        eprintln!("Programs with a token read mail over MCP at http://127.0.0.1:{port}/mcp");
+    }
     server.run(app.clone(), stopped, Duration::from_secs(3)).await;
     workers.stop();
     app.kept.close();

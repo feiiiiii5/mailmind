@@ -235,6 +235,9 @@ pub struct App {
     pub chosen_zone: Option<Arc<mm_store::zone_file::ChosenZone>>,
     /// The page's lists held as the core's views, a window at a time (`/api/view/open`).
     pub views: crate::views::Views,
+    /// MailMind as an MCP server, which `Server::run` answers `/mcp` with: None unless MAILMIND_MCP is on, and always
+    /// for a webmail person's App.
+    pub mcp: Option<crate::mcp_wiring::Mcp>,
 }
 
 impl App {
@@ -597,7 +600,11 @@ impl App {
                 clock: seams.clock.clone(),
             });
         // Folders beyond the Inbox, warmed as each sync round ends for the accounts asking; and the body backfill.
-        let warming = crate::backfill_wiring::warming(&directory, &servers, &ingest, &folders, environment);
+        // Who may read mail over MCP, and their Trash among what is warmed.
+        let consumers = crate::mcp_wiring::consumers(&database, &seams.clock);
+        let serves_mcp = *mode == Mode::Desktop && environment.mcp();
+        let needing = serves_mcp.then(|| consumers.clone());
+        let warming = crate::backfill_wiring::warming(&directory, &servers, &ingest, &folders, environment, needing);
         let backfill =
             crate::backfill_wiring::backfill(&directory, &database, &servers, &gates, &folders, &seams.clock);
         let around = Arc::new(AroundRounds {
@@ -640,7 +647,7 @@ impl App {
         let connections = mm_accounts::connections::Connections::new(
             directory.clone(),
             Arc::new(probe),
-            account_events.clone(),
+            Arc::new(crate::mcp_wiring::ConsumersHeard { first: account_events.clone(), consumers: consumers.clone() }),
             seams.clock.clone(),
         )
         .keeping_mail(Arc::new(crate::account_wiring::KeptMail {
@@ -681,6 +688,17 @@ impl App {
             read_only: environment.read_only(),
             delivery: compose.delivery.clone(),
             outside: seams.outside.clone(),
+        });
+        let mcp = serves_mcp.then(|| {
+            let parts = crate::mcp_wiring::McpParts {
+                database: database.clone(),
+                directory: directory.clone(),
+                folders: folders.clone(),
+                fetch: fetch.clone(),
+                clock: seams.clock.clone(),
+                zone: zone.clone(),
+            };
+            crate::mcp_wiring::Mcp::assemble(parts, consumers)
         });
         // An answer to an invite goes through Compose's outbox.
         let calendar = crate::calendar_wiring::Calendar::assemble(crate::calendar_wiring::CalendarParts {
@@ -761,6 +779,7 @@ impl App {
             stalwart_admin_url: None,
             chosen_zone,
             views: crate::views::Views::new().map_err(|_| "the system's random source failed")?,
+            mcp,
         })
     }
 }
