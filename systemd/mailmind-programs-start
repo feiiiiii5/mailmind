@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Start MailMind for the programs that read mail, with its secrets from the vault in its environment and nowhere else.
+set -euo pipefail
+vault="$HOME/hub/vault/bin/vault"
+# Assigned first, so a vault that won't open stops the start.
+secrets="$("$vault" env mailmind-programs)"
+MAILMIND_PROTON_BRIDGE_PASS="$("$vault" get mailmind proton.bridge_password)"
+set -a
+eval "$secrets"
+set +a
+unset secrets
+export MAILMIND_PROTON_BRIDGE_PASS MAILMIND_HOME="$HOME/.local/share/mailmind-programs"
+exec "$HOME/.local/lib/mailmind-programs/mailmind-server" mcp serve "$1"
