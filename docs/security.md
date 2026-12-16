@@ -150,8 +150,8 @@ The composer's quote (`QuoteFrame`) is a srcdoc with an empty `sandbox`, which i
 it couldn't pass: a program has no CSRF token and no Origin. `mcp_door` asks this of a request in their place, before
 its body is read:
 
-- **It is off** unless `MAILMIND_MCP` is on, and then only in an App of a person's own machine: never in the webmail,
-  nor in the Mac app's process, which opens no port.
+- **It is off** unless `MAILMIND_MCP` is on or the server is run for programs alone (`mailmind-server mcp serve`), and
+  then only in an App of a person's own machine: never in the webmail, nor in the Mac app's process, which opens no port.
 - **The Host is this machine's**, and a request a browser marks as another site's, by its Origin or `Sec-Fetch-Site`, is
   refused (`perimeter::refuse_get`), as is one by the public name: a program on another computer can't ask.
 - **A bearer token** of 32 random bytes, one for each program. The database keeps its SHA-256 alone. A page in a browser
@@ -165,6 +165,10 @@ and one added again under its address is read by none until it is given again. A
 `mailmind-server mcp` is the only way to make a token, so no page and no program can. It writes one in the clear, to a
 new file only its owner can read (0600), since the program needs it; whoever can read that file can read that mail, as
 whoever runs as you could.
+
+`mailmind-server mcp serve` has no page, so it answers none of the page's routes (`routes::for_programs`), not even to
+one who has its CSRF token, and its whole process only reads: what files, sends or marks is refused in it, and every
+folder it opens is opened with `EXAMINE` (`Mode::Programs`).
 
 A tool reads and never writes: folders are opened read-only (`EXAMINE`, `BODY.PEEK[]`), and a draft is never taken in hand. What a
 sender wrote is under `untrusted` in an answer, but nothing can keep the program's own model from following it. What a program does

@@ -34,6 +34,7 @@ core/target/release/mailmind-server db … --all-people       # any db command, 
 core/target/release/mailmind-server page-limits            # the limits the page holds a person to, as `just gen-api` writes them
 core/target/release/mailmind-server seal ITEM              # seal one of an install's secrets from standard input (install.sh runs it)
 core/target/release/mailmind-server mcp add|list|revoke    # which programs may read mail over MCP (docs/mcp.md)
+core/target/release/mailmind-server mcp serve [port]       # the server for those programs alone: no page, changes nothing
 ```
 
 There is no other command line: accounts and their passwords, an AI provider's key, AI mode, rules, sweeps and an export

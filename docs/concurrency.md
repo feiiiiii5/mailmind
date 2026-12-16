@@ -51,7 +51,7 @@ opened there is read to its oldest message. Opening an Inbox whose first scan ha
 `mm_mailbox::warm` (multi-folder sync)
 is **default-off** behind `MAILMIND_WARM_FOLDERS`, or an account's own `"warm_folders"` key while the variable is unset. Code must
 work with it unset. An account's Trash is warmed apart from both: first, every round, where a program that reads its mail
-over MCP asked for it and `MAILMIND_MCP` is on (`mcp_wiring::accounts_read`).
+over MCP asked for it and the process answers such programs (`mcp_wiring::accounts_read`).
 
 `/mcp` answers eight requests at once (`mcp_wiring::AT_ONCE`); another waits 10 seconds for its turn, then gets a 503. Each
 is answered on the blocking pool and holds its turn until that work ends, its client gone or not. At most four of them

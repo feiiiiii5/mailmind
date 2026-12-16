@@ -75,7 +75,8 @@ The app lives in `core/crates`: the server is `mm-server`, over a crate for each
   that won't happen) refreshes the tabs as `Applied` does.
   `Workers::start` (`mm-server/src/workers.rs`) is the startup of the background work. Full, that is the outbox's and
   the command path's drains, the jobs and IDLE; read-only, the snooze job and the reading of a first scan's older
-  mail.
+  mail. `Workers::for_programs` is the same for `mailmind-server mcp serve` ([MCP](mcp.md)), an App in `Mode::Programs`:
+  what brings mail in, IDLE included, and nothing that changes a server's mail, sends, tells a person or asks the AI.
 - `mailmind-server [port]` (`mm-server/src/main.rs`) is how the app runs, and `just run [port]` builds the page and the
   server first. It opens the data directory, makes or upgrades the database, assembles the `App` and serves it with
   axum over hyper's HTTP/1.1, bound to 127.0.0.1 (`Server::bind`). Every route is an `async fn`, and its use case runs

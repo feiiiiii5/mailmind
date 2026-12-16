@@ -9,7 +9,8 @@ It only reads. No tool sends, files, marks or deletes anything, and reading a me
 
 ## Connecting a program
 
-1. Run the server with `MAILMIND_MCP=1`. It is off otherwise, and the path is then one no route answers.
+1. Run the server in the background (`mailmind-server mcp serve`, [below](#in-the-background)), or run the one that
+   serves the page with `MAILMIND_MCP=1`. Without it that one's path is one no route answers.
 2. Give the program a token, for the accounts it may read:
 
    ```bash
@@ -22,6 +23,29 @@ It only reads. No tool sends, files, marks or deletes anything, and reading a me
    as the server does (`MAILMIND_HOME`, the Keychain or `MAILMIND_DB_KEY`), and the running server needs no restart.
    `--trash` has MailMind sync the Trash of those accounts too (below).
 3. Point the program at `http://127.0.0.1:8721/mcp` (Streamable HTTP) with the header `Authorization: Bearer <token>`.
+
+### In the background
+
+`mailmind-server mcp serve [PORT]` is MailMind with nobody at it: it keeps the mail synced, hears of new mail as it
+arrives, and answers `/mcp` on this machine alone, on port 8721 unless another is named. There is no page, and no route
+of the page's: only `/healthz` beside `/mcp`, for whatever watches that it is up. It runs until it is told to stop, and
+it needs no `MAILMIND_MCP`.
+
+It asks a mail server for no change, whatever `MAILMIND_PROFILE` says: it sends nothing, files nothing, marks nothing
+read, and runs no expiry rule, filter or AI. So give it a data directory of its own (`MAILMIND_HOME`) where you also use
+an app: over one they shared, new mail it stored first would never meet your filters.
+
+With no page to add an account on, write each in that directory's `mailmind.config.json` by hand, with where its password
+is: `{"op": "op://Vault/Item/Field"}` for 1Password, `{"env": "VAR_NAME"}`, or on a Mac `{"keychain": …}`. The README's
+[Configuring accounts](../README.md#configuring-accounts) has examples. The database's key is the one the server always
+uses: the Keychain's on a Mac, and elsewhere `MAILMIND_DB_KEY`.
+
+```bash
+mkdir -p ~/.local/share/mailmind-programs
+export MAILMIND_HOME=~/.local/share/mailmind-programs
+$EDITOR $MAILMIND_HOME/mailmind.config.json
+mailmind-server mcp serve            # the first start makes the database; then `mcp add`, with the same variables
+```
 
 ## The tools
 

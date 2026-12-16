@@ -707,8 +707,9 @@ from invites in any folder. Everything else waits for you to ask, or for one of 
   than the inbox — throttled, bounded, and never delaying new mail. Warming reads only a
   folder's newest mail, so opening the folder still reads the rest, and so does opening one
   whose first sync failed.
-- **Other programs can read your mail, if you let them.** With `MAILMIND_MCP=1` the server offers it over the Model
-  Context Protocol: an assistant or a script of yours lists the accounts you gave it, searches them, reads a message or a
+- **Other programs can read your mail, if you let them.** `mailmind-server mcp serve` runs MailMind in the
+  background with no page, and offers your mail over the Model Context Protocol (the server with the page does too, with
+  `MAILMIND_MCP=1`): an assistant or a script of yours lists the accounts you gave it, searches them, reads a message or a
   conversation and follows what is new, on any mail server MailMind reads. It can change nothing, each program has a
   token you can revoke, and it works on this machine alone. [docs/mcp.md](docs/mcp.md) says how to connect one.
 - **A UI that stays responsive during IMAP work** — folder badges are cached and
@@ -1141,7 +1142,7 @@ Syncing, summaries, the expiry rules and the reconcile run by themselves while t
 | `MAILMIND_MODEL` | Override the Claude model (default `claude-opus-5-5`), e.g. `claude-haiku-5-5`, over the one chosen in Settings. Ignored while another AI provider is chosen. |
 | `ANTHROPIC_BASE_URL` | Send API calls somewhere other than `https://api.anthropic.com` (a proxy). It is held to the rules a URL chosen in Settings is: https, or plain http only to 127.0.0.1, ::1 or localhost; a port from 1 to 65535 where it names one, never an empty one (`https://proxy.example.test:/`); no user, password, query or fragment; and no IPvFuture or zone in brackets (`https://[fe80::1%25en0]/`). One that breaks them sends nothing: Claude is unreachable. |
 | `MAILMIND_WARM_FOLDERS=1` | Also sync each account's Drafts / Archive / Sent alongside INBOX, so search and threading cover more than the inbox. Off by default; set to `1` (or `all`) for every account, or a comma-separated list of addresses. |
-| `MAILMIND_MCP=1` | Let the programs `mailmind-server mcp add` gave a token read your mail at `/mcp` ([docs/mcp.md](docs/mcp.md)). Off by default, and never on in a webmail install or the Mac app. |
+| `MAILMIND_MCP=1` | Let the programs `mailmind-server mcp add` gave a token read your mail at `/mcp` ([docs/mcp.md](docs/mcp.md)). `mailmind-server mcp serve` does without it. Off by default, and never on in a webmail install or the Mac app. |
 | `MAILMIND_RECONCILE_SECS` | Target seconds for one full ghost-prune cycle across all accounts (default `1800`; `0` disables). |
 | `MAILMIND_EXPIRE_SECS` | Seconds between expiry-rule passes (default `3600`; `0` disables). Never runs read-only. |
 | `MAILMIND_NO_DRAFT_TICK=1` | Disable the background reply pre-drafter (also implied by read-only). |

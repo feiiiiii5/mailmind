@@ -17,15 +17,12 @@ The server is `core/crates/mm-server` ([docs/clients.md](docs/clients.md)); the 
 2026-12-04, with its command line and the test suites that had it as their subject. What that left undone is here.
 
 - **Mail for other programs, in every client** · high value · effort L · [#119](https://github.com/lanterno/mailmind/issues/119) — The
-  core answers MCP's reading tools (`mm-mcp`, [docs/mcp.md](docs/mcp.md)), and only `mailmind-server` offers them yet. The
-  apps are how a person gets them; the web page never is, since it is the webmail's, for a browser. Still missing, in
-  this order:
-  - **A background mode** (effort S): the engine with no page and no routes of the page's, syncing mail and answering `/mcp` on
-    this machine alone, for a program that reads mail while no app is open. A mail watcher that runs every half hour is
-    the first. `mailmind-server` always serves the page and its routes beside `/mcp` today.
+  core answers MCP's reading tools (`mm-mcp`, [docs/mcp.md](docs/mcp.md)), and only `mailmind-server` offers them yet,
+  with its page or in the background without one (`mailmind-server mcp serve`). The apps are how a person gets them; the
+  web page never is, since it is the webmail's, for a browser. Still missing, in this order:
   - **The Mac app**: it opens no port, so it needs one or a socket of its own, with who may read kept in its Settings.
   - **The desktop app on Linux and Windows**, once it reads real mail: it opens only the demo mailbox today
-    (`shells/desktop`). Whether it then shares the background mode's engine, rather than keep a second copy of the mail,
+    (`shells/desktop`). Whether it then shares `mcp serve`'s engine, rather than keep a second copy of the mail,
     is to be decided.
   - **Tools that file or draft**, each asked for apart when a token is made.
   - **Android**, if a foreground service proves able to hold it.
