@@ -13,7 +13,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use mm_kernel::seams::{Clock, Keychain, KeychainProblem, Moment, Outside, Secret, Tripped};
+use mm_server::app::{Assembly, Mode};
 use mm_server::environment::{Environment, Settings};
+use mm_server::perimeter::Own;
 use mm_server::{App, Seams};
 use rcgen::{CertificateParams, KeyPair};
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -717,8 +719,23 @@ pub fn world(imap: Imap, emails: &[&str], more: &[(&str, &str)]) -> World {
     world_timed(imap, emails, more, Arc::new(mm_server::gates::Monotonic))
 }
 
+/// The app as `world` makes it, running in `mode`.
+pub fn world_in(mode: Mode, imap: Imap, emails: &[&str], more: &[(&str, &str)]) -> World {
+    made(mode, imap, emails, more, Arc::new(mm_server::gates::Monotonic))
+}
+
 /// The app as `world` makes it, its IMAP gates' yields and waits counted on `gate_time`.
 pub fn world_timed(
+    imap: Imap,
+    emails: &[&str],
+    more: &[(&str, &str)],
+    gate_time: Arc<dyn mm_server::gates::GateTime>,
+) -> World {
+    made(Mode::Desktop, imap, emails, more, gate_time)
+}
+
+fn made(
+    mode: Mode,
     imap: Imap,
     emails: &[&str],
     more: &[(&str, &str)],
@@ -754,7 +771,8 @@ pub fn world_timed(
         gate_time,
     };
     let dist: PathBuf = home.path().join("dist");
-    let app = Arc::new(App::assemble(&environment, &settings, dist, 1, &seams).unwrap());
+    let assembly = Assembly { own: Own::loopback(1), mode, limit: None };
+    let app = Arc::new(App::assemble_with(&environment, &settings, dist, &assembly, &seams).unwrap());
     World { app, imap, home, clock, keychain }
 }
 
