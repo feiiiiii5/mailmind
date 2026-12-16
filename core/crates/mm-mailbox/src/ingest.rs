@@ -241,6 +241,57 @@ fn headers_sent(s: &mut dyn MailServer, acct: &SyncAccount, uids: &[u32]) -> Res
     Ok(out)
 }
 
+/// Select a bounded batch by INTERNALDATE, holding a UIDNEXT snapshot so mail that arrives
+/// during this pass is not skipped by the next incremental read.
+fn recent_steps(
+    server: &mut dyn MailServer,
+    boundary: Option<u32>,
+    exists: u32,
+    today: i64,
+    limit: usize,
+) -> Result<Vec<Step>, ServerError> {
+    let bounded = |mut found: Vec<u32>| {
+        found.retain(|uid| boundary.is_none_or(|max| *uid <= max));
+        found.sort_unstable();
+        found.dedup();
+        found
+    };
+    let rank = |server: &mut dyn MailServer, uids: Vec<u32>| -> Result<Vec<(Option<i64>, u32)>, ServerError> {
+        let dates = server.arrivals(&uids)?;
+        let mut ranked: Vec<_> = uids.into_iter().map(|uid| (dates.get(&uid).copied(), uid)).collect();
+        ranked.sort_unstable_by(|a, b| b.cmp(a));
+        Ok(ranked)
+    };
+    if let Some(snapshot) = boundary.filter(|_| usize::try_from(exists).unwrap_or(usize::MAX) > limit) {
+        for days in [14, 28, 56, 112, 224, 448] {
+            let since = today - days;
+            let found = bounded(server.search(Search::UndeletedSince(since))?);
+            if found.len() < limit {
+                continue;
+            }
+            let ranked = rank(server, found)?;
+            // SINCE compares calendar dates without their time zone. An omitted date could
+            // therefore be nearly one UTC day later than the nominal cutoff.
+            if ranked[limit - 1].0.is_some_and(|stamp| stamp >= (since + 1) * 86_400) {
+                return Ok(sync_plan::dated_steps(
+                    ranked.into_iter().take(limit).map(|(_, uid)| uid).collect(),
+                    snapshot,
+                    true,
+                ));
+            }
+        }
+    }
+    // Small folders and sparse/old histories can be established in one complete UID search.
+    let found = bounded(server.search(Search::Undeleted)?);
+    let snapshot = boundary.or_else(|| found.last().copied()).unwrap_or_default();
+    if found.len() <= limit {
+        return Ok(sync_plan::dated_steps(found, snapshot, false));
+    }
+    let ranked = rank(server, found)?;
+    let newest = ranked.into_iter().take(limit).map(|(_, uid)| uid).collect();
+    Ok(sync_plan::dated_steps(newest, snapshot, true))
+}
+
 impl Ingest {
     pub fn new(
         accounts: Arc<dyn SyncAccounts>,
@@ -309,7 +360,7 @@ impl Ingest {
     }
 
     /// Sync one folder, UIDVALIDITY checked: `full` scans it whole, else only UIDs above its watermark. `recent`
-    /// bounds a first or whole scan to the newest N UIDs. A first scan stores the folder's newest messages and
+    /// bounds a first or whole scan to the newest N messages by arrival date. A first scan stores the folder's newest messages and
     /// leaves the rest to `read_older`. The folder's scan_state says what the scans so far read.
     pub fn sync_folder(
         &self,
@@ -334,9 +385,21 @@ impl Ingest {
         if let Some(uidvalidity) = selected.uidvalidity.filter(|v| *v != 0) {
             self.store.set_uidvalidity(&acct.email, folder, uidvalidity)?;
         }
-        let found = s.0.search(plan.search())?;
-        let total = found.len();
-        let steps = plan.steps(found);
+        let (steps, total) = match plan.recent.filter(|&limit| plan.whole && limit > 0) {
+            Some(limit) => {
+                // A legacy cut still has a valid arrival cursor. Do not consume newer UIDs
+                // during its repair; the next incremental pass reads all of those regardless of date.
+                let uidnext = selected.uidnext.and_then(|n| n.checked_sub(1));
+                let boundary = if plan.scan == Scan::Cut && plan.above > 0 { Some(plan.above) } else { uidnext };
+                let today = self.clock.now().micros().div_euclid(86_400_000_000);
+                (recent_steps(&mut *s.0, boundary, selected.exists, today, limit)?, 0)
+            }
+            None => {
+                let found = s.0.search(plan.search())?;
+                let total = found.len();
+                (plan.steps(found), total)
+            }
+        };
         let pass = Pass {
             folder,
             with_body: sync_plan::reads_bodies(folder),
@@ -366,7 +429,11 @@ impl Ingest {
             self.refresh_flags(&mut *s.0, &acct, folder, modseq)?;
         }
         // A whole read of the folder's flags, or of its newest with the rest read after this mark, leaves the mark.
-        let mark = if plan.whole && leaves != Some(Scan::Cut) { modseq.filter(|m| *m != 0) } else { None };
+        let mark = if plan.whole && !matches!(leaves, Some(Scan::Cut | Scan::DatedCut)) {
+            modseq.filter(|m| *m != 0)
+        } else {
+            None
+        };
         self.store.settle(&acct.email, folder, mark, &stored, &self.now(), !self.read_only)?;
         Ok(synced)
     }

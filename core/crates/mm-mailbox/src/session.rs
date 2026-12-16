@@ -131,6 +131,8 @@ pub enum Search<'a> {
     Uid(u32),
     /// What arrived on or after this day, in days since 1970-01-01 (`SINCE 1-Jan-1970`).
     Since(i64),
+    /// As `Since`, without messages flagged \\Deleted.
+    UndeletedSince(i64),
     /// The messages with this Message-ID header.
     MessageId(&'a str),
     /// The same, leaving out a copy flagged \Deleted.

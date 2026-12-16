@@ -6,6 +6,7 @@ set, decides over the file. A sync round warms as it ends, after the Inbox.
 Mail lands on the server here without a sync, so only warming brings it in.
 """
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -147,3 +148,72 @@ def test_a_drafts_folder_another_client_renamed_is_forgotten_and_the_one_that_pl
     app.work("warm")
     assert stored(w.ADA, "Drafts 2026", uid)
     assert "Drafts" not in examined(world, since, w.ADA), "a folder gone isn't asked for round after round"
+
+
+BRIDGE_ARCHIVE = "Bridge-Archive"
+
+def bridge_archive(world):
+    with world.server.lock:
+        world.server.accounts[w.ADA].mailboxes.pop("Archive")
+    world.server.add_folder(w.ADA, BRIDGE_ARCHIVE, r"\Archive")
+    now = datetime(2026, 11, 2, 12, tzinfo=timezone.utc)
+
+    def deliver(tag, days, flags=()):
+        return world.server.deliver(w.ADA, BRIDGE_ARCHIVE, w.variant(LIKE, Message_ID=f"<{tag}@example.test>"),
+                                    flags=flags, when=now - timedelta(days=days))
+
+    # Bridge gives existing mail its UIDs in reverse date order. Make the recent window
+    # extend past a month, and make its highest UID an old message.
+    recent = [deliver(f"bridge-{i}", i / 30) for i in range(1500)]
+    old = deliver("bridge-old", 200)
+    deleted = deliver("bridge-deleted", 0, flags=(r"\Deleted",))
+    return recent, old, deleted, deliver
+
+
+def test_a_first_warm_keeps_newest_by_arrival_instead_of_uid(app, world):
+    asking(app, world, w.ADA)
+    recent, old, deleted, _ = bridge_archive(world)
+    app.work("warm")
+    app.work("warm")
+
+    assert stored(w.ADA, BRIDGE_ARCHIVE, recent[0])
+    assert stored(w.ADA, BRIDGE_ARCHIVE, recent[-1])
+    assert not stored(w.ADA, BRIDGE_ARCHIVE, old)
+    assert not stored(w.ADA, BRIDGE_ARCHIVE, deleted)
+    assert store_holds(w.ADA, BRIDGE_ARCHIVE) == 1500
+
+    # Opening a warmed folder can still read below its arrival cursor.
+    response = app.get(f"/api/messages?account={w.ADA}&folder={BRIDGE_ARCHIVE}")
+    assert response.status == 200
+    app.settle()
+    assert stored(w.ADA, BRIDGE_ARCHIVE, old)
+
+
+def test_a_legacy_uid_cut_fills_its_missing_mail_once_and_then_reads_new_uids(app, world):
+    asking(app, world, w.ADA)
+    recent, old, _, deliver = bridge_archive(world)
+    app.work("sync", w.ADA, BRIDGE_ARCHIVE)
+    assert stored(w.ADA, BRIDGE_ARCHIVE, old)
+    assert not stored(w.ADA, BRIDGE_ARCHIVE, recent[0])
+    c = store.conn()
+    try:
+        store.set_scan_state(c, w.ADA, BRIDGE_ARCHIVE, "recent")
+        c.execute("UPDATE sync_state SET last_uid=? WHERE account=? AND folder=?", (old, w.ADA, BRIDGE_ARCHIVE))
+        c.commit()
+    finally:
+        c.close()
+
+    app.work("warm")
+    app.work("warm")
+    assert stored(w.ADA, BRIDGE_ARCHIVE, recent[0])
+    assert stored(w.ADA, BRIDGE_ARCHIVE, recent[-1])
+
+    assert stored(w.ADA, BRIDGE_ARCHIVE, old)
+
+    # New UIDs still get read incrementally, even when their messages have older dates.
+    arrived = deliver("bridge-late-import", 400)
+    since = world.mark()
+    app.work("warm")
+    app.work("warm")
+    assert stored(w.ADA, BRIDGE_ARCHIVE, arrived)
+    assert not any("SINCE" in str(command["args"]) for command in world.server.commands[since:])

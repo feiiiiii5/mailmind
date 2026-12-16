@@ -3,7 +3,7 @@
 
 use mm_mailbox::session::Search;
 use mm_mailbox::sync_plan::{
-    CHUNK, CUT, FLAG_REFRESH, OLDER_FLAG_REFRESH, Scan, Step, WHOLE, columns_of, next_window, older_steps,
+    CHUNK, CUT, FLAG_REFRESH, OLDER_FLAG_REFRESH, Scan, Step, WHOLE, columns_of, dated_steps, next_window, older_steps,
     older_window, plan_flags, plan_folder, reads_bodies, still_to_say,
 };
 
@@ -45,19 +45,10 @@ fn a_folder_read_before_is_read_above_its_watermark() {
     assert!(!plan.whole && plan.read_flags);
     assert_eq!(plan.search(), Search::UndeletedAbove(40));
     // N:* always matches the last UID, even one below N.
-    assert_eq!(plan.to_fetch(vec![38, 41, 42]), (vec![41, 42], None));
+    assert_eq!(plan.steps(vec![38, 41, 42])[0].uids, [41, 42]);
     assert!(plan.arrives_in("INBOX") && !plan.arrives_in("Archive"));
     let zero = plan_folder(Some(0), Some(7), 40, Scan::Whole, false, None);
     assert!(!zero.reset, "a UIDVALIDITY of 0 says nothing");
-}
-
-#[test]
-fn a_whole_scan_says_whether_it_read_everything() {
-    let plan = plan_folder(None, None, 0, Scan::Never, false, Some(2));
-    assert_eq!(plan.to_fetch(vec![1, 2, 3]), (vec![2, 3], Some(CUT)));
-    assert_eq!(plan.to_fetch(vec![1, 2]), (vec![1, 2], Some(WHOLE)));
-    let unbounded = plan_folder(None, None, 0, Scan::Never, false, Some(0));
-    assert_eq!(unbounded.to_fetch(vec![1, 2, 3]), (vec![1, 2, 3], Some(WHOLE)));
 }
 
 #[test]
@@ -210,14 +201,22 @@ fn new_mail_is_stored_oldest_first_a_chunk_a_step_the_watermark_rising_with_each
 }
 
 #[test]
-fn a_scan_cut_to_the_newest_stores_them_newest_first_and_says_it_was_cut() {
-    let plan = plan_folder(None, None, 0, Scan::Never, false, Some(600));
-    let steps = plan.steps(uids(1, 1000));
-    let shape: Vec<(u32, u32, Option<Scan>)> = steps.iter().map(|s| (s.uids[0], s.watermark, s.leaves)).collect();
-    assert_eq!(shape, [(501, 1000, Some(Scan::Cut)), (401, 1000, Some(Scan::Cut))]);
-    let whole = plan.steps(uids(1, 600));
-    let shape: Vec<(u32, Option<Scan>)> = whole.iter().map(|s| (s.uids[0], s.leaves)).collect();
-    assert_eq!(shape, [(101, Some(Scan::Cut)), (1, Some(Scan::Whole))]);
+fn a_dated_cut_keeps_noncontiguous_uids_and_only_its_last_step_commits_the_snapshot() {
+    let newest: Vec<_> = (1..=1200).step_by(2).collect();
+    let steps = dated_steps(newest, 1500, true);
+    let shape: Vec<_> = steps.iter().map(|s| (s.uids[0], *s.uids.last().unwrap(), s.watermark, s.leaves)).collect();
+    assert_eq!(shape, [(1, 999, 0, None), (1001, 1199, 1500, Some(Scan::DatedCut))]);
+    let whole = dated_steps(vec![8, 1], 8, false);
+    assert_eq!(whole, [Step { uids: vec![1, 8], watermark: 8, leaves: Some(Scan::Whole), holds: None }]);
+}
+
+#[test]
+fn only_the_legacy_cut_needs_repair_when_a_bounded_folder_is_warmed_again() {
+    assert!(plan_folder(Some(7), Some(7), 1200, Scan::Cut, false, Some(1000)).whole);
+    let repaired = Scan::read(Some(&Scan::DatedCut.state()));
+    assert_eq!(repaired, Scan::DatedCut);
+    assert!(!repaired.begun(), "an arbitrary selection is not a UID floor");
+    assert!(!plan_folder(Some(7), Some(7), 1200, repaired, false, Some(1000)).whole);
 }
 
 #[test]

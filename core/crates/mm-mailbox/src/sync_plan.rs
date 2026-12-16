@@ -25,6 +25,8 @@ pub const OLDER_FLAG_REFRESH: usize = 2_000;
 pub const WHOLE: &str = "synced";
 /// The scan_state a scan cut to the newest N leaves.
 pub const CUT: &str = "recent";
+/// The scan_state a bounded scan by date leaves.
+pub const DATED_CUT: &str = "recent-by-date";
 /// The scan_state a first scan leaves while older mail is still to read: this, then the lowest UID it has read.
 pub const DOWN_TO: &str = "down-to:";
 /// How many messages a sync stores in one step, in one transaction.
@@ -54,8 +56,10 @@ pub enum Scan {
     /// Nothing yet (`never`).
     #[default]
     Never,
-    /// Only its newest, as warming a folder reads it (`recent`).
+    /// A legacy scan kept the highest UIDs (`recent`).
     Cut,
+    /// A bounded scan kept the latest arrivals, without claiming the omitted UIDs were read.
+    DatedCut,
     /// Every message from this UID up; those below it are still to read (`down-to:N`).
     Down(u32),
     /// The whole folder (`synced`).
@@ -68,6 +72,7 @@ impl Scan {
         match state {
             Some(WHOLE) => Scan::Whole,
             Some(CUT) => Scan::Cut,
+            Some(DATED_CUT) => Scan::DatedCut,
             Some(state) => state.strip_prefix(DOWN_TO).and_then(|uid| uid.parse().ok()).map_or(Scan::Never, Scan::Down),
             None => Scan::Never,
         }
@@ -78,6 +83,7 @@ impl Scan {
         match self {
             Scan::Never => "never".to_owned(),
             Scan::Cut => CUT.to_owned(),
+            Scan::DatedCut => DATED_CUT.to_owned(),
             Scan::Down(uid) => format!("{DOWN_TO}{uid}"),
             Scan::Whole => WHOLE.to_owned(),
         }
@@ -157,27 +163,16 @@ impl FolderPlan {
         if self.whole { Search::Undeleted } else { Search::UndeletedAbove(self.above) }
     }
 
-    /// Of the UIDs `search` found: which to fetch, and the scan_state fetching them leaves, or None to leave it be.
-    pub fn to_fetch(&self, found: Vec<u32>) -> (Vec<u32>, Option<&'static str>) {
-        if !self.whole {
-            // N:* always matches the last UID, even one below N.
-            return (found.into_iter().filter(|u| *u > self.above).collect(), None);
-        }
-        match self.recent {
-            Some(recent) if recent > 0 && found.len() > recent => (found[found.len() - recent..].to_vec(), Some(CUT)),
-            _ => (found, Some(WHOLE)),
-        }
-    }
-
     /// Of the UIDs `search` found: what to store now, in steps, each one transaction. New mail goes oldest first, the
     /// watermark rising with each step, in one step at least, so the sync's time is kept. A first scan stores the
-    /// newest `CHUNK` now and leaves the rest to the background (`Scan::Down`). A scan cut to the newest N, and a
-    /// whole one of a folder read whole before, store all of theirs now, the newest first.
-    pub fn steps(&self, found: Vec<u32>) -> Vec<Step> {
-        let (mut found, cut) = self.to_fetch(found);
+    /// newest `CHUNK` now and leaves the rest to the background (`Scan::Down`). A folder already read whole
+    /// stores every UID found now, the newest first.
+    pub fn steps(&self, mut found: Vec<u32>) -> Vec<Step> {
         found.sort_unstable();
         found.dedup();
         if !self.whole {
+            // N:* always matches the last UID, even one below N.
+            found.retain(|&uid| uid > self.above);
             let mut steps: Vec<Step> = found
                 .chunks(CHUNK)
                 .map(|uids| Step { uids: uids.to_vec(), watermark: uids[uids.len() - 1], ..Step::default() })
@@ -190,29 +185,34 @@ impl FolderPlan {
         let (Some(&bottom), Some(&top)) = (found.first(), found.last()) else {
             return vec![Step { leaves: Some(Scan::Whole), ..Step::default() }];
         };
-        let bounded = self.recent.is_some_and(|recent| recent > 0);
-        if !bounded && self.scan != Scan::Whole {
+        if self.scan != Scan::Whole {
             // A first scan: the newest now, the rest in the background.
             let newest = newest_first(&found).swap_remove(0);
             let leaves = if newest[0] == bottom { Scan::Whole } else { Scan::Down(newest[0]) };
             return vec![Step { uids: newest, watermark: top, leaves: Some(leaves), holds: None }];
         }
-        let chunks = newest_first(&found);
-        let last = chunks.len() - 1;
-        chunks
-            .into_iter()
-            .enumerate()
-            .map(|(i, uids)| {
-                let leaves = match cut {
-                    _ if self.scan == Scan::Whole => None,
-                    Some(CUT) => Some(Scan::Cut),
-                    _ if i == last => Some(Scan::Whole),
-                    _ => Some(Scan::Cut),
-                };
-                Step { uids, watermark: top, leaves, holds: None }
-            })
-            .collect()
+        newest_first(&found).into_iter().map(|uids| Step { uids, watermark: top, ..Step::default() }).collect()
     }
+}
+
+/// A bounded read has no UID floor: omitted mail may have any UID below this snapshot.
+/// Only the last successful step can complete it and advance the arrival cursor.
+pub fn dated_steps(mut uids: Vec<u32>, snapshot: u32, cut: bool) -> Vec<Step> {
+    let mut steps: Vec<_> = uids
+        .chunks_mut(CHUNK)
+        .map(|batch| {
+            batch.sort_unstable();
+            Step { uids: batch.to_vec(), ..Step::default() }
+        })
+        .collect();
+    if steps.is_empty() {
+        steps.push(Step::default());
+    }
+    if let Some(last) = steps.last_mut() {
+        last.watermark = snapshot;
+        last.leaves = Some(if cut { Scan::DatedCut } else { Scan::Whole });
+    }
+    steps
 }
 
 /// Whether a sync of this folder fetches bodies as it goes: the Inbox's, for the AI's snippet.
@@ -255,7 +255,8 @@ pub fn plan_folder(
     let reset = matches!((uidvalidity, known_uidvalidity), (Some(now), Some(known)) if now != 0 && known != 0
         && i64::from(now) != known);
     let scan = if reset { Scan::Never } else { scan };
-    let whole = reset || watermark == 0 || scan == Scan::Never || (full && !matches!(scan, Scan::Down(_)));
+    let repair = scan == Scan::Cut && recent.is_some_and(|limit| limit > 0);
+    let whole = reset || watermark == 0 || scan == Scan::Never || repair || (full && !matches!(scan, Scan::Down(_)));
     let above = u32::try_from(watermark).unwrap_or(0);
     FolderPlan { reset, whole, above, recent, read_flags: !whole, scan }
 }

@@ -157,6 +157,7 @@ impl MailServer for Session {
             Search::UndeletedBelow(uid) => format!("UNDELETED UID 1:{}", uid - 1),
             Search::Uid(uid) => format!("UID {uid}"),
             Search::Since(days) => format!("SINCE {}", imap_day(days)),
+            Search::UndeletedSince(days) => format!("UNDELETED SINCE {}", imap_day(days)),
             Search::MessageId(id) => format!("HEADER Message-ID {}", quoted(id)?),
             Search::UndeletedMessageId(id) => format!("UNDELETED HEADER Message-ID {}", quoted(id)?),
             Search::ChangedSince(modseq) => format!("MODSEQ {}", modseq.saturating_add(1)),

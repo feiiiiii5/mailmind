@@ -142,7 +142,7 @@ impl MailServer for Session {
                 Search::Above(low) | Search::UndeletedAbove(low) => uid > low,
                 Search::Below(high) | Search::UndeletedBelow(high) => uid < high,
                 Search::Uid(wanted) => uid == wanted,
-                Search::Since(day) => received.div_euclid(86400) >= day,
+                Search::Since(day) | Search::UndeletedSince(day) => received.div_euclid(86400) >= day,
                 Search::MessageId(wanted) | Search::UndeletedMessageId(wanted) => {
                     self.header(uid)?.is_some_and(|raw| {
                         let fields = mm_content::mime::fields(&raw);

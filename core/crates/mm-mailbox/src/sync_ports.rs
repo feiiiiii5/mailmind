@@ -75,7 +75,7 @@ pub struct Incoming {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FolderState {
     pub uidvalidity: Option<i64>,
-    /// The highest UID a sync has seen every message up to.
+    /// The arrival cursor. A bounded scan can omit messages below it.
     pub watermark: i64,
     /// The HIGHESTMODSEQ the last whole read of its flags left.
     pub modseq: Option<i64>,
