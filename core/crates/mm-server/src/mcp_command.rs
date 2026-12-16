@@ -6,9 +6,11 @@
 //!   `--trash` those accounts' Trash is synced too, so it hears of mail that was deleted.
 //! - `list`: each one, the accounts it may read, and when it last asked anything.
 //! - `revoke NAME`: one that may ask no more, from its next request.
+//! - `serve [PORT]`: the server for those programs alone, with no page, for while no app is open. `main` runs it
+//!   (`Mode::Programs`).
 //!
-//! It works while the server runs, which reads who they are at each request. The database must be there already, at this
-//! version: nothing here makes or upgrades one. A webmail install has none of this.
+//! The first three work while the server runs, which reads who they are at each request, and need the database there
+//! already, at this version: they make and upgrade none. A webmail install has none of this.
 //!
 //! It exits 0 when it did what was asked, 1 when it couldn't, and 2 when what was asked isn't something it does.
 
@@ -29,8 +31,17 @@ use mm_store::{ConfigFile, Database, schema};
 use crate::app::Seams;
 use crate::environment::{Environment, MCP};
 
+/// What `mcp serve` was given: the port it names, the server's own for none, or None when it isn't that.
+pub fn serves(args: &[String], usual: u16) -> Option<u16> {
+    match args {
+        [serve] if serve == "serve" => Some(usual),
+        [serve, port] if serve == "serve" => port.parse().ok(),
+        _ => None,
+    }
+}
+
 const USAGE: &str = "usage: mailmind-server mcp add NAME --account ADDRESS [--account ADDRESS…] [--trash] --to FILE, \
-                     mailmind-server mcp list, or mailmind-server mcp revoke NAME";
+                     mailmind-server mcp list, mailmind-server mcp revoke NAME, or mailmind-server mcp serve [PORT]";
 
 /// Why nothing was done.
 #[derive(Debug, PartialEq, Eq)]
@@ -117,9 +128,12 @@ pub fn run(
     }
     let settings = environment.settings().map_err(Refused::Cannot)?;
     let path = settings.db();
-    const NOT_READY: &str = "the database isn't at this version: start mailmind-server once, then ask again";
+    const NOT_READY: &str =
+        "the database isn't at this version: start mailmind-server, or mailmind-server mcp serve, then ask again";
     if seams.outside.open(&path).is_err() || !path.is_file() {
-        return Err(cannot("there is no database yet: start mailmind-server once, then ask again"));
+        return Err(cannot(
+            "there is no database yet: start mailmind-server, or mailmind-server mcp serve, then ask again",
+        ));
     }
     let key = crate::database_version::existing_key(environment, seams).map_err(Refused::Cannot)?;
     let database = Arc::new(Database::new(path, key, seams.outside.clone()));
@@ -146,7 +160,8 @@ pub fn run(
             say(&format!("Added {name}: it may read {}. Its token is in {}.", accounts.join(", "), to.display()));
             if !environment.mcp() {
                 say(&format!(
-                    "{MCP} is off here: mailmind-server answers programs only where it is started with {MCP}=1."
+                    "{MCP} is off here: programs are answered by mailmind-server mcp serve, or by mailmind-server \
+                     started with {MCP}=1."
                 ));
             }
             Ok(())

@@ -12,10 +12,13 @@
 //! asks it of every webmail person's database with `--all-people` (`db_command`), `mailmind-server page-limits`
 //! prints the limits the page holds a person to (`page_limits`), and `mailmind-server seal ITEM` seals one of an
 //! install's secrets from standard input (`seal_command`), and `mailmind-server mcp` says which programs may read mail
-//! over MCP, which the server answers where MAILMIND_MCP is on (`mcp_command`). `mailmind-server pdf-pages` is the server started again by
-//! itself to draw one PDF's first pages for its preview (`pdf_pages`), never a person's to run.
+//! over MCP, which the server answers where MAILMIND_MCP is on (`mcp_command`), and `mailmind-server mcp serve [port]`
+//! is the server for them alone: mail synced and read, no page, and nothing changed on a mail server.
+//! `mailmind-server pdf-pages` is the server started again by itself to draw one PDF's first pages for its preview
+//! (`pdf_pages`), never a person's to run.
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -60,11 +63,15 @@ fn main() -> ExitCode {
     {
         return mm_server::seal_command::main(rest);
     }
-    // `mailmind-server mcp add|list|revoke …`: which programs may read mail over MCP.
+    // `mailmind-server mcp add|list|revoke …`: which programs may read mail over MCP; `mcp serve`: the server for them.
+    let mut for_programs = None;
     if let Some((mcp, rest)) = args.split_first()
         && mcp == "mcp"
     {
-        return mm_server::mcp_command::main(rest);
+        for_programs = mm_server::mcp_command::serves(rest, DEFAULT_PORT);
+        if for_programs.is_none() {
+            return mm_server::mcp_command::main(rest);
+        }
     }
     // `mailmind-server page-limits [--json]`: web/src/lib/api/limits.gen.ts, as `just gen-api` writes it, or the same
     // as JSON, which the Mac app's types are written from.
@@ -79,14 +86,14 @@ fn main() -> ExitCode {
         }
         _ => {}
     }
-    let port = match std::env::args().nth(1).map(|p| p.parse::<u16>()) {
-        None => DEFAULT_PORT,
-        Some(Ok(port)) => port,
-        Some(Err(_)) => {
+    let port = match (for_programs, args.first().map(|p| p.parse::<u16>())) {
+        (Some(port), _) | (None, Some(Ok(port))) => port,
+        (None, None) => DEFAULT_PORT,
+        (None, Some(Err(_))) => {
             eprintln!(
                 "usage: mailmind-server [port], mailmind-server db check-upgrade|compact|rethread|snapshot …, \
                  mailmind-server page-limits [--json], mailmind-server seal ITEM [--replace] [--random] or \
-                 mailmind-server mcp add|list|revoke …"
+                 mailmind-server mcp add|list|revoke|serve …"
             );
             return ExitCode::from(2);
         }
@@ -98,7 +105,11 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(serve(port)) {
+    let served = match for_programs {
+        Some(_) => runtime.block_on(serve_programs(port)),
+        None => runtime.block_on(serve(port)),
+    };
+    match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(said) => {
             eprintln!("mailmind-server: {}", mm_server::on_the_command_line(&said));
@@ -140,6 +151,32 @@ async fn serve(port: u16) -> Result<(), String> {
     if app.mcp.is_some() {
         eprintln!("Programs with a token read mail over MCP at http://127.0.0.1:{port}/mcp");
     }
+    server.run(app.clone(), stopped, Duration::from_secs(3)).await;
+    workers.stop();
+    app.kept.close();
+    Ok(())
+}
+
+/// The engine alone, for the programs that read mail over MCP, until a signal (`Mode::Programs`).
+async fn serve_programs(port: u16) -> Result<(), String> {
+    let environment = Environment::of_process();
+    let settings = environment.settings()?;
+    if environment.sign_in()?.is_some() {
+        return Err("a webmail install's mail is each person's own: no program reads it over MCP".into());
+    }
+    logging::keep_in(&settings.home, environment.log_debug());
+    let seams = real::seams_for(&environment, &settings)?;
+    let server = Server::bind(port).await.map_err(|_| format!("can't listen on 127.0.0.1:{port}"))?;
+    let port = server.port().map_err(|_| "can't tell which port it listens on")?;
+    let assembly = Assembly { own: Own::loopback(port), mode: Mode::Programs, limit: None };
+    // There is no page: no route reads the folder one would be in.
+    let app = Arc::new(App::assemble_with(&environment, &settings, PathBuf::new(), &assembly, &seams)?);
+    let workers = Workers::for_programs(&app, environment.reconcile_secs());
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    // Kept here too, so a signal that can't be listened for doesn't read as a stop.
+    let stop = Arc::new(stop);
+    stop_on_signals(&stop);
+    eprintln!("Programs with a token read mail over MCP at http://127.0.0.1:{port}/mcp. There is no page.");
     server.run(app.clone(), stopped, Duration::from_secs(3)).await;
     workers.stop();
     app.kept.close();

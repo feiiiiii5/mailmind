@@ -24,7 +24,7 @@ use tokio::sync::watch;
 use tower_service::Service;
 
 use crate::answer;
-use crate::app::App;
+use crate::app::{App, Mode};
 use crate::front::Front;
 use crate::mcp_door;
 use crate::perimeter;
@@ -231,7 +231,10 @@ impl Server {
     pub async fn run(self, serving: impl Into<Serving>, mut stop: watch::Receiver<bool>, grace: Duration) {
         match serving.into() {
             Serving::One(app) => {
-                let routes = crate::routes::router(app.clone());
+                let routes = match app.mode {
+                    Mode::Programs => crate::routes::for_programs(app.clone()),
+                    Mode::Desktop | Mode::Person => crate::routes::router(app.clone()),
+                };
                 let answering = app.clone();
                 let accepting = tokio::spawn(accept(self.listener, app.port, move |request| {
                     let (app, routes) = (answering.clone(), routes.clone());

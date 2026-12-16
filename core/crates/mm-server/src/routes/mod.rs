@@ -102,6 +102,11 @@ pub fn router(app: Arc<App>) -> Router {
         .with_state(app)
 }
 
+/// What an app for programs alone answers beside `/mcp`: whether it is up, for whatever watches it.
+pub fn for_programs(app: Arc<App>) -> Router {
+    Router::new().merge(health::routes()).fallback(no_route).method_not_allowed_fallback(no_route).with_state(app)
+}
+
 async fn no_route(method: Method, uri: Uri) -> Response<Body> {
     answer::no_route(method.as_str(), uri.path())
 }
