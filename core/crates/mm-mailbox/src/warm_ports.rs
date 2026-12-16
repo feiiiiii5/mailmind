@@ -15,6 +15,12 @@ pub struct WarmAccount {
     pub asks: bool,
     /// Its archive drops a label and leaves the message in All Mail (Gmail), so All Mail holds the Inbox.
     pub archive_is_label_removal: bool,
+    /// The Trash its entry names, where a program that reads mail over MCP needs the mail deleted from it: synced each
+    /// round, whatever else is warmed. None where none does.
+    pub trash: Option<String>,
+    /// A program reads its mail over MCP, and is told which part each folder plays: they are learned from its server
+    /// once, since no page need ever be open to ask.
+    pub read: bool,
 }
 
 pub trait WarmAccounts: Send + Sync + fmt::Debug {

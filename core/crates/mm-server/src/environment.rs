@@ -42,13 +42,17 @@ pub const MAIL_IMAP_PORT: &str = "MAILMIND_MAIL_IMAP_PORT";
 /// The mail host's SMTP submission port, over TLS from the first byte. Unset or empty, 465.
 pub const MAIL_SMTP_PORT: &str = "MAILMIND_MAIL_SMTP_PORT";
 
+/// On, the server answers MCP at `/mcp` (`mcp_door`): a program on this machine reads the mail of the accounts its
+/// token is for (`mailmind-server mcp`). Unset, or anything but on, the path answers nothing.
+pub const MCP: &str = "MAILMIND_MCP";
+
 /// Where the provider is reached from this machine when `SIGN_IN_VIA` says nowhere: Stalwart's loopback listener.
 pub const DEFAULT_SIGN_IN_VIA: &str = "http://127.0.0.1:8080";
 /// The client id when `SIGN_IN_CLIENT` says none: the one the install provisions.
 pub const DEFAULT_SIGN_IN_CLIENT: &str = "mailmind-webmail";
 
 /// Every variable the app reads, and what it is for.
-pub const VARIABLES: [(&str, &str); 26] = [
+pub const VARIABLES: [(&str, &str); 27] = [
     (HOME, "The data directory (settings). Unset, the repo root. It must exist."),
     (WEB_DIR, "The folder of the page's build the server serves. Unset, the repo's web/dist. It must exist."),
     (
@@ -68,6 +72,7 @@ pub const VARIABLES: [(&str, &str); 26] = [
     (MAIL_HOST, "The host each person's IMAP and SMTP reach in people mode. Unset, the issuer's host."),
     (MAIL_IMAP_PORT, "The mail host's IMAP port, TLS from the first byte. Unset, 993."),
     (MAIL_SMTP_PORT, "The mail host's SMTP submission port, TLS from the first byte. Unset, 465."),
+    (MCP, "Let programs on this machine read mail over MCP at /mcp, each with a token of its own. Unset, off."),
     ("MAILMIND_PROFILE", "How the process runs (profile): full, or read-only, which writes nothing outside."),
     ("MAILMIND_NOSYNC", "The older switch for the read-only profile, which wins over MAILMIND_PROFILE."),
     (
@@ -113,7 +118,7 @@ pub const PERSON_PROCESS_VARIABLES: [&str; 1] = ["TZ"];
 /// The variables in `VARIABLES` the install alone reads, which a person's App never sees: its paths and its names,
 /// and every secret (the database's key, the Claude API key, the Bridge's password and 1Password item), and how the
 /// install signs people in and where its mail server is.
-pub const INSTALL_ONLY: [&str; 14] = [
+pub const INSTALL_ONLY: [&str; 15] = [
     HOME,
     WEB_DIR,
     INSTALL_KEY_FILE,
@@ -124,6 +129,7 @@ pub const INSTALL_ONLY: [&str; 14] = [
     MAIL_HOST,
     MAIL_IMAP_PORT,
     MAIL_SMTP_PORT,
+    MCP,
     DB_KEY,
     "MAILMIND_PROTON_BRIDGE_PASS",
     "MAILMIND_PROTON_OP_ITEM",
@@ -551,6 +557,11 @@ impl Environment {
     /// The variable an account's or a setting's credential names (`{"env": NAME}` in mailmind.config.json), as set.
     pub fn credential(&self, name: &str) -> Option<Secret> {
         self.raw(name).map(|value| Secret::new(value.to_owned()))
+    }
+
+    /// MAILMIND_MCP on: programs on this machine may read mail over MCP. A value it doesn't take is off.
+    pub fn mcp(&self) -> bool {
+        ["1", "true", "yes", "on"].contains(&self.raw(MCP).unwrap_or_default().trim().to_lowercase().as_str())
     }
 
     /// MAILMIND_WARM_FOLDERS, when set and not blank: on (or `all`) for every account, off for none, else the

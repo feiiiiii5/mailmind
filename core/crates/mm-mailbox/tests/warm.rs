@@ -180,7 +180,7 @@ impl WarmAccounts for World {
 }
 
 fn account(email: &str, asks: bool, gmail: bool) -> WarmAccount {
-    WarmAccount { email: email.to_owned(), asks, archive_is_label_removal: gmail }
+    WarmAccount { email: email.to_owned(), asks, archive_is_label_removal: gmail, trash: None, read: false }
 }
 
 /// Accounts asking to be warmed, each over a server answering as `answers` says, and the variable unset.
@@ -376,4 +376,62 @@ fn a_round_for_some_accounts_warms_only_those() {
     let named = BTreeSet::from([BEA.to_owned()]);
     assert_eq!(rounds(&world, &warming(&world, None), 1, Some(&named)), [vec![bea("Drafts")]]);
     assert_eq!(*world.opened.lock().unwrap(), [BEA]);
+}
+
+// The Trash, where a program that reads mail over MCP needs what was deleted.
+
+/// Ada's account alone, warmed or not, asking for the Trash her entry names.
+fn trash_world(asks: bool, named: &str, listed: Vec<Folder>) -> Arc<World> {
+    let world = world(&[(ADA, Answers::Lists(listed))]);
+    let mut accounts = world.accounts.lock().unwrap();
+    accounts[0] = WarmAccount { trash: Some(named.to_owned()), ..account(ADA, asks, false) };
+    drop(accounts);
+    world
+}
+
+fn with_trash(name: &str) -> Vec<Folder> {
+    let mut all = folders();
+    all.push(folder(name, "\\trash"));
+    all
+}
+
+#[test]
+fn a_trash_asked_for_is_synced_every_round_and_nothing_else_is() {
+    let world = trash_world(false, "Trash", with_trash("Papierkorb"));
+    assert_eq!(rounds(&world, &warming(&world, None), 3, None), vec![vec![ada("Papierkorb")]; 3]);
+    assert_eq!(*world.opened.lock().unwrap(), [ADA]);
+    assert_eq!(*world.asked.lock().unwrap(), ["LIST", "LOGOUT"]);
+    // Nor does the variable, off or on for others, say anything of it.
+    assert_eq!(rounds(&world, &warming(&world, Which::read(Some("0"))), 1, None), [vec![ada("Papierkorb")]]);
+}
+
+#[test]
+fn an_account_warmed_too_has_its_trash_synced_first() {
+    let world = trash_world(true, "Bin", with_trash("Bin"));
+    assert_eq!(
+        rounds(&world, &warming(&world, None), 2, None),
+        [vec![ada("Bin"), ada("Drafts")], vec![ada("Bin"), ada("Drafts"), ada("All Mail")]]
+    );
+    assert_eq!(*world.opened.lock().unwrap(), [ADA]);
+}
+
+#[test]
+fn a_trash_asked_for_once_the_other_parts_are_known_is_found_then() {
+    let world = world(&[(ADA, Answers::Lists(with_trash("Bin")))]);
+    let warming = warming(&world, None);
+    assert_eq!(rounds(&world, &warming, 1, None), [vec![ada("Drafts")]]);
+    world.accounts.lock().unwrap()[0].trash = Some("Trash".to_owned());
+    world.answers.lock().unwrap().insert(ADA.to_owned(), Answers::Unreachable);
+    assert_eq!(rounds(&world, &warming, 1, None), [vec![ada("Drafts"), ada("All Mail")]], "those known still go");
+    world.answers.lock().unwrap().insert(ADA.to_owned(), Answers::Lists(with_trash("Bin")));
+    assert_eq!(rounds(&world, &warming, 1, None), [vec![ada("Bin"), ada("Drafts"), ada("Sent Items")]]);
+    world.accounts.lock().unwrap()[0].trash = None;
+    assert_eq!(rounds(&world, &warming, 1, None), [vec![ada("Drafts"), ada("All Mail")]], "asked for no more");
+}
+
+#[test]
+fn an_account_with_no_trash_has_none_synced() {
+    let world = trash_world(false, "", folders());
+    assert_eq!(rounds(&world, &warming(&world, None), 2, None), [Vec::new(), Vec::new()]);
+    assert_eq!(*world.opened.lock().unwrap(), [ADA]);
 }

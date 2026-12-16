@@ -177,7 +177,7 @@ fn running(
     let (install, own) = (Held::with(install), Held::with(own));
     let keychain: Arc<dyn Keychain> = match mode {
         Mode::Person => Arc::new(LayeredKeychain::new(install.clone(), own)),
-        Mode::Desktop => install.clone(),
+        Mode::Desktop | Mode::Programs => install.clone(),
     };
     let seams = Seams {
         clock: Arc::new(Frozen),

@@ -234,8 +234,8 @@ impl SenderMail for CurationStore {
 impl AuditTrail for CurationStore {
     fn newest(&self, n: i64) -> Result<(Vec<Value>, bool), Fault> {
         let events: Vec<Value> = self.db.read(|c| {
-            c.prepare_cached("SELECT body FROM audit_events ORDER BY ts DESC, id LIMIT ?")?
-                .query_map([n.saturating_add(1)], |r| r.get::<_, String>(0))?
+            c.prepare_cached("SELECT body FROM audit_events WHERE trail<>? ORDER BY ts DESC, id LIMIT ?")?
+                .query_map(rusqlite::params![crate::mcp::TRAIL, n.saturating_add(1)], |r| r.get::<_, String>(0))?
                 .map(|body| body.map(|b| serde_json::from_str(&b).unwrap_or(Value::Null)))
                 .collect()
         })?;

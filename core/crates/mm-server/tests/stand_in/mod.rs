@@ -13,7 +13,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use mm_kernel::seams::{Clock, Keychain, KeychainProblem, Moment, Outside, Secret, Tripped};
+use mm_server::app::{Assembly, Mode};
 use mm_server::environment::{Environment, Settings};
+use mm_server::perimeter::Own;
 use mm_server::{App, Seams};
 use rcgen::{CertificateParams, KeyPair};
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -106,6 +108,8 @@ pub struct State {
     pub selects_refused: usize,
     /// LIST is refused.
     pub lists_refused: bool,
+    /// What LIST marks a folder of this name as, `\\Trash` say.
+    pub marked: BTreeMap<String, &'static str>,
     /// What the login answer lists beside IMAP4rev1: UNSELECT, ENABLE and CONDSTORE, say.
     pub offers: Vec<&'static str>,
 }
@@ -428,9 +432,12 @@ impl Connection {
             "LIST" => {
                 let mut said = String::new();
 
-                for (_, name) in self.held().folders.keys().filter(|(u, _)| *u == user) {
-                    said.push_str(&format!("* LIST (\\HasNoChildren) \"/\" \"{name}\"\r\n"));
+                let state = self.held();
+                for (_, name) in state.folders.keys().filter(|(u, _)| *u == user) {
+                    let mark = state.marked.get(name).map(|mark| format!(" {mark}")).unwrap_or_default();
+                    said.push_str(&format!("* LIST (\\HasNoChildren{mark}) \"/\" \"{name}\"\r\n"));
                 }
+                drop(state);
                 said.push_str(&format!("{tag} OK\r\n"));
                 self.say(said.as_bytes())?;
             }
@@ -712,8 +719,23 @@ pub fn world(imap: Imap, emails: &[&str], more: &[(&str, &str)]) -> World {
     world_timed(imap, emails, more, Arc::new(mm_server::gates::Monotonic))
 }
 
+/// The app as `world` makes it, running in `mode`.
+pub fn world_in(mode: Mode, imap: Imap, emails: &[&str], more: &[(&str, &str)]) -> World {
+    made(mode, imap, emails, more, Arc::new(mm_server::gates::Monotonic))
+}
+
 /// The app as `world` makes it, its IMAP gates' yields and waits counted on `gate_time`.
 pub fn world_timed(
+    imap: Imap,
+    emails: &[&str],
+    more: &[(&str, &str)],
+    gate_time: Arc<dyn mm_server::gates::GateTime>,
+) -> World {
+    made(Mode::Desktop, imap, emails, more, gate_time)
+}
+
+fn made(
+    mode: Mode,
     imap: Imap,
     emails: &[&str],
     more: &[(&str, &str)],
@@ -749,7 +771,8 @@ pub fn world_timed(
         gate_time,
     };
     let dist: PathBuf = home.path().join("dist");
-    let app = Arc::new(App::assemble(&environment, &settings, dist, 1, &seams).unwrap());
+    let assembly = Assembly { own: Own::loopback(1), mode, limit: None };
+    let app = Arc::new(App::assemble_with(&environment, &settings, dist, &assembly, &seams).unwrap());
     World { app, imap, home, clock, keychain }
 }
 

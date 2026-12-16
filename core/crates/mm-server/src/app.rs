@@ -88,6 +88,10 @@ impl Assembly {
 pub enum Mode {
     /// A person's own app on their own machine: the served page, or the Mac app's process.
     Desktop,
+    /// The engine alone on a person's own machine, for the programs that read mail over MCP while no app is open
+    /// (`mailmind-server mcp serve`): no page and none of its routes, mail synced, and nothing changed on a mail server,
+    /// since nobody is there to ask for it.
+    Programs,
     /// One webmail person's app in an install that serves many: it sees only the variables a person may
     /// (`Environment::for_person`), and its Directory reads no 1Password, no variable a credential names and no
     /// Proton Bridge password, so a credential of those styles is one this server doesn't read.
@@ -235,6 +239,10 @@ pub struct App {
     pub chosen_zone: Option<Arc<mm_store::zone_file::ChosenZone>>,
     /// The page's lists held as the core's views, a window at a time (`/api/view/open`).
     pub views: crate::views::Views,
+    /// MailMind as an MCP server, which `Server::run` answers `/mcp` with: None unless MAILMIND_MCP is on or the app is
+    /// for programs alone, and always for a webmail person's App.
+    pub mcp: Option<crate::mcp_wiring::Mcp>,
+    pub mode: Mode,
 }
 
 impl App {
@@ -264,16 +272,19 @@ impl App {
         // A person's App sees only what a person may of the install's environment, whatever it was handed.
         let for_person;
         let environment = match mode {
-            Mode::Desktop => environment,
+            Mode::Desktop | Mode::Programs => environment,
             Mode::Person => {
                 for_person = environment.for_person();
                 &for_person
             }
         };
+        // With no person at it, the app changes nothing on a mail server, though it syncs as a full run does.
+        let read_only = environment.read_only() || *mode == Mode::Programs;
+        let syncs = !environment.read_only() || *mode == Mode::Programs;
         let key: DbKey = crate::database_version::key(environment, &settings.db(), seams)?;
         // A person's secrets are sealed on the server in a webmail install, or wherever the install's key is given.
         let secrets_kept = match (mode, environment.install_key_file()) {
-            (Mode::Desktop, Ok(None)) => SecretsKept::Keychain,
+            (Mode::Desktop | Mode::Programs, Ok(None)) => SecretsKept::Keychain,
             _ => SecretsKept::Sealed,
         };
         let csrf = crate::perimeter::new_token().map_err(|_| "the system's random source failed")?;
@@ -281,7 +292,9 @@ impl App {
         // What 1Password gives this process, through the op PATH finds: an account's password, and the API key. A
         // person's App has none, and starts no program.
         let vault: Arc<dyn mm_accounts::ports::OnePassword> = match mode {
-            Mode::Desktop => Arc::new(crate::one_password::OpCli::new(environment, seams.outside.clone())),
+            Mode::Desktop | Mode::Programs => {
+                Arc::new(crate::one_password::OpCli::new(environment, seams.outside.clone()))
+            }
             Mode::Person => Arc::new(crate::one_password::NoOnePassword),
         };
         let op = Arc::new(mm_accounts::one_password::OpReads::new(vault));
@@ -293,7 +306,7 @@ impl App {
         // A webmail person's mailbox logs in with their tokens, kept in their own sealed items; they have that
         // mailbox alone.
         let install_tokens = match mode {
-            Mode::Desktop => None,
+            Mode::Desktop | Mode::Programs => None,
             Mode::Person => {
                 Some(Arc::new(crate::install_tokens::InstallTokens::new(seams.keychain.clone(), seams.clock.clone())))
             }
@@ -361,7 +374,7 @@ impl App {
             database: database.clone(),
             logins: logins.clone(),
             events: account_events.clone(),
-            unreached: (!environment.read_only()).then(|| live_sync.clone()),
+            unreached: syncs.then(|| live_sync.clone()),
             tokens: access_tokens.clone(),
         });
         crate::database_version::ready(&database, &*seams.clock)?;
@@ -372,7 +385,7 @@ impl App {
         // webmail person's preference names, which they may change with their App open.
         let own_zone = mm_store::zone_file::person_zone(environment.zone(), &*seams.outside);
         let chosen_zone = match mode {
-            Mode::Desktop => None,
+            Mode::Desktop | Mode::Programs => None,
             Mode::Person => {
                 let chosen = Arc::new(mm_store::zone_file::ChosenZone::new(own_zone.clone()));
                 if let Some(name) = chosen_zone_name(&directory) {
@@ -389,7 +402,7 @@ impl App {
         // Every session on a mail server but IDLE's, which keeps one of its own: each account keeps one connection for
         // the jobs that hold its gate and one for the sessions that don't (the sync, the older mail, the folder rail).
         let kept = Arc::new(mm_mailbox::kept::KeptServers::new(mm_mailbox::kept::KeptParts {
-            opener: Arc::new(ImapServers { login: login.clone(), read_only: environment.read_only() }),
+            opener: Arc::new(ImapServers { login: login.clone(), read_only }),
             gates: gates.clone(),
             accounts: Arc::new(crate::kept_wiring::DirectoryKeeping(directory.clone())),
             clock: seams.clock.clone(),
@@ -466,7 +479,7 @@ impl App {
                 seams.clock.clone(),
             )
             .flying_in(flights.clone())
-            .reading_only(environment.read_only())
+            .reading_only(read_only)
             .forgetting_gone(folders.clone()),
         );
         // A message's body from its server where it isn't stored, on its account's gate; the reads a person waits on.
@@ -508,7 +521,7 @@ impl App {
                 live_sync: live_sync.clone(),
                 zone: zone.clone(),
                 image_senders: image_senders.clone(),
-                snapshots: *mode == Mode::Desktop,
+                snapshots: *mode != Mode::Person,
             },
             environment,
             seams,
@@ -517,12 +530,12 @@ impl App {
         let commands = Arc::new(MailCommands::new(CommandParts {
             store: database.clone(),
             accounts: Arc::new(KnownAccounts(directory.clone())),
-            server: ServerOps::new(servers.clone(), environment.read_only()),
+            server: ServerOps::new(servers.clone(), read_only),
             gates: gates.clone(),
             clock: seams.clock.clone(),
             events: mailbox_events.clone(),
             tokens: tokens.clone(),
-            read_only: environment.read_only(),
+            read_only,
         }));
         let reversals = Arc::new(Reversals::new(commands.clone(), ingest.clone()));
         let filing = Arc::new(Filing::new(FilingParts {
@@ -563,15 +576,8 @@ impl App {
         let curation =
             crate::bound::Curation::assemble(&database, &directory, &seams.clock, &zone, curation_filing.clone());
         let flags = Arc::new(FilingFlags(filing.clone()));
-        let attention = crate::bound::Attention::assemble(
-            &database,
-            &directory,
-            &seams.clock,
-            &zone,
-            flags,
-            heard,
-            environment.read_only(),
-        );
+        let attention =
+            crate::bound::Attention::assemble(&database, &directory, &seams.clock, &zone, flags, heard, read_only);
         let plans = crate::plan_wiring::plans(&filing, &database, &attention.snoozing);
         let undo = Undo::new(
             database.clone(),
@@ -597,7 +603,11 @@ impl App {
                 clock: seams.clock.clone(),
             });
         // Folders beyond the Inbox, warmed as each sync round ends for the accounts asking; and the body backfill.
-        let warming = crate::backfill_wiring::warming(&directory, &servers, &ingest, &folders, environment);
+        // Who may read mail over MCP, and their Trash among what is warmed.
+        let consumers = crate::mcp_wiring::consumers(&database, &seams.clock);
+        let serves_mcp = *mode == Mode::Programs || (*mode == Mode::Desktop && environment.mcp());
+        let needing = serves_mcp.then(|| consumers.clone());
+        let warming = crate::backfill_wiring::warming(&directory, &servers, &ingest, &folders, environment, needing);
         let backfill =
             crate::backfill_wiring::backfill(&directory, &database, &servers, &gates, &folders, &seams.clock);
         let around = Arc::new(AroundRounds {
@@ -619,7 +629,7 @@ impl App {
         live_sync.bind(syncing.clone());
         // IDLE: a worker for each account, which `Workers::start` sets going; what it hears syncs those accounts, and a
         // server a sync finds answering again has its worker connect now.
-        let realtime = crate::idle_wiring::realtime(&directory, &login, &syncing, environment.read_only(), &idle_heard);
+        let realtime = crate::idle_wiring::realtime(&directory, &login, &syncing, read_only, &idle_heard);
         around.bind_realtime(&realtime);
         let reconciler = Reconciler::new(ReconcilerParts {
             store: database.clone(),
@@ -635,12 +645,12 @@ impl App {
         let probe = crate::account_wiring::ServerProbe {
             login: login.clone(),
             config: Arc::new(ConfigFile::new(settings.config(), seams.outside.clone())),
-            read_only: environment.read_only(),
+            read_only,
         };
         let connections = mm_accounts::connections::Connections::new(
             directory.clone(),
             Arc::new(probe),
-            account_events.clone(),
+            Arc::new(crate::mcp_wiring::ConsumersHeard { first: account_events.clone(), consumers: consumers.clone() }),
             seams.clock.clone(),
         )
         .keeping_mail(Arc::new(crate::account_wiring::KeptMail {
@@ -661,7 +671,7 @@ impl App {
             events: events.clone(),
             ingest: ingest.clone(),
             clock: seams.clock.clone(),
-            read_only: environment.read_only(),
+            read_only,
             stats: stats.clone(),
             heard: Arc::new(Heard { hub: events.clone(), stats: stats.clone(), folders: folders.clone() }),
             follow_ups: attention.follow_ups.clone(),
@@ -678,9 +688,20 @@ impl App {
             clock: seams.clock.clone(),
             zone: zone.clone(),
             secret: csrf.clone(),
-            read_only: environment.read_only(),
+            read_only,
             delivery: compose.delivery.clone(),
             outside: seams.outside.clone(),
+        });
+        let mcp = serves_mcp.then(|| {
+            let parts = crate::mcp_wiring::McpParts {
+                database: database.clone(),
+                directory: directory.clone(),
+                folders: folders.clone(),
+                fetch: fetch.clone(),
+                clock: seams.clock.clone(),
+                zone: zone.clone(),
+            };
+            crate::mcp_wiring::Mcp::assemble(parts, consumers)
         });
         // An answer to an invite goes through Compose's outbox.
         let calendar = crate::calendar_wiring::Calendar::assemble(crate::calendar_wiring::CalendarParts {
@@ -754,13 +775,15 @@ impl App {
             tokens: install_tokens,
             account_events,
             shell: match mode {
-                Mode::Desktop => Shell::Desktop,
+                Mode::Desktop | Mode::Programs => Shell::Desktop,
                 Mode::Person => Shell::Webmail,
             },
             secrets_kept,
             stalwart_admin_url: None,
             chosen_zone,
             views: crate::views::Views::new().map_err(|_| "the system's random source failed")?,
+            mcp,
+            mode: *mode,
         })
     }
 }

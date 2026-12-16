@@ -6,7 +6,9 @@ document, `api/openapi.json`. What a failure answers is in `mm_server::answer` a
 someone here in `Assistant::touched`, and how far a body may run in `serve::body_cap`. What no route matches is
 `answer::no_route`, the router's fallback, after the perimeter like the rest: `not found` as a 404 for a GET or a POST,
 and `not implemented` as a 501 for any other method, reading no body. An absolute-form request line is no route either,
-since the path goes as sent.
+since the path goes as sent. `/mcp` isn't a route and isn't in the schema document: `Server::run` answers it itself where
+`MAILMIND_MCP` is on ([MCP](mcp.md)), and where it is off no route matches it. `mailmind-server mcp serve` answers it beside
+`/healthz` alone (`routes::for_programs`): there no other path is a route.
 
 A route, as `routes/attention.rs` writes one:
 

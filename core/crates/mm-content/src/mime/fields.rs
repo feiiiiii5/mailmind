@@ -350,10 +350,14 @@ pub fn text_body(raw: &[u8]) -> String {
         }
         (None, None) => String::new(),
     };
-    let body: String = body.replace("\r\n", "\n").replace('\r', "\n").chars().filter(|c| visible(*c)).collect();
-    let body = BLANKS.replace_all(&body, " ");
-    let body = PARAGRAPHS.replace_all(strip(&body), "\n\n");
-    body.chars().take(BODY_CHARS).collect()
+    tidied(&body).chars().take(BODY_CHARS).collect()
+}
+
+/// `text` as someone reads it: its lines ended alike, invisible padding gone, blanks and blank lines collapsed.
+pub fn tidied(text: &str) -> String {
+    let text: String = text.replace("\r\n", "\n").replace('\r', "\n").chars().filter(|c| visible(*c)).collect();
+    let text = BLANKS.replace_all(&text, " ");
+    PARAGRAPHS.replace_all(strip(&text), "\n\n").into_owned()
 }
 
 /// Whether a message carries a calendar invite: a text/calendar or application/ics part, or an .ics file.

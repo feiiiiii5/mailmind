@@ -17,17 +17,21 @@ use mm_mailbox::ingest::Ingest;
 use mm_mailbox::session::MailServers;
 use mm_mailbox::warm::{Warming, WarmingParts};
 use mm_mailbox::warm_ports::{WarmAccount, WarmAccounts};
+use mm_mcp::consumers::Consumers;
 use mm_store::Database;
 
 use crate::environment::Environment;
 use crate::wiring::KnownAccounts;
 
-/// What warming knows of each account, from the Directory.
+/// What warming knows of each account, from the Directory, and whether a program reads its mail over MCP and needs its
+/// Trash: None while MAILMIND_MCP is off.
 #[derive(Debug)]
-pub(crate) struct DirectoryWarmAccounts(pub(crate) Arc<Directory>);
+pub(crate) struct DirectoryWarmAccounts(pub(crate) Arc<Directory>, pub(crate) Option<Arc<Consumers>>);
 
 impl WarmAccounts for DirectoryWarmAccounts {
     fn warm_accounts(&self) -> Result<Vec<WarmAccount>, Fault> {
+        let read = crate::mcp_wiring::accounts_read(self.1.as_deref());
+        let reading = |email: &str| read.get(&email.to_ascii_lowercase()).copied();
         Ok(self
             .0
             .accounts()?
@@ -35,24 +39,27 @@ impl WarmAccounts for DirectoryWarmAccounts {
             .map(|a| WarmAccount {
                 archive_is_label_removal: Provider::of_kind(&a.kind).archive_is_label_removal,
                 asks: a.warm_folders,
+                trash: reading(&a.email).unwrap_or(false).then_some(a.trash),
+                read: reading(&a.email).is_some(),
                 email: a.email,
             })
             .collect())
     }
 }
 
-/// Warming, as MAILMIND_WARM_FOLDERS and each account's entry ask for it, syncing through `ingest`; a folder its
-/// server no longer has is forgotten through `folders`.
+/// Warming, as MAILMIND_WARM_FOLDERS and each account's entry ask for it, and each Trash `consumers` need, syncing
+/// through `ingest`; a folder its server no longer has is forgotten through `folders`.
 pub(crate) fn warming(
     directory: &Arc<Directory>,
     servers: &Arc<dyn MailServers>,
     ingest: &Arc<Ingest>,
     folders: &Arc<Folders>,
     environment: &Environment,
+    consumers: Option<Arc<Consumers>>,
 ) -> Arc<Warming> {
     Arc::new(
         Warming::new(WarmingParts {
-            accounts: Arc::new(DirectoryWarmAccounts(directory.clone())),
+            accounts: Arc::new(DirectoryWarmAccounts(directory.clone(), consumers)),
             servers: servers.clone(),
             sync: ingest.clone(),
             variable: environment.warm_folders(),

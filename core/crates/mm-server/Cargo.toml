@@ -31,6 +31,8 @@ mm-discovery.workspace = true
 mm-imap.workspace = true
 mm-kernel.workspace = true
 mm-mailbox.workspace = true
+# MailMind as an MCP server: its tools and who may call them.
+mm-mcp.workspace = true
 # A domain's mail servers, asked of a nameserver as Settings recognises a Google address.
 mm-net.workspace = true
 mm-store.workspace = true

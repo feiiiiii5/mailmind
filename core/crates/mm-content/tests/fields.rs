@@ -1,6 +1,6 @@
 //! A message's header fields as a sync stores them, and the text a list shows of its body.
 
-use mm_content::mime::{fields, has_invite, text_body, text_ends_in};
+use mm_content::mime::{fields, has_invite, text_body, text_ends_in, tidied};
 
 const HEADERS: &[u8] = b"From: =?utf-8?q?Ad=C3=A1?= Lovelace <Ada@Example.TEST>\r\n\
 To: Bea <bea@example.test>, \"Cy, Esq.\" <CY@example.test>\r\n\
@@ -206,4 +206,10 @@ Fish today.\r\n--b\r\nContent-Type: text/html\r\n\r\n<p>Fish";
 <p>Fish today.</p>\r\n--b\r\nContent-Type: text/plain; name=notes.txt\r\n\
 Content-Disposition: attachment\r\n\r\nNotes go";
     assert!(text_ends_in(named));
+}
+
+#[test]
+fn a_tidied_text_is_whole_with_its_padding_and_blanks_gone() {
+    assert_eq!(tidied("  One\u{200b}\u{ad}  two\r\n\r\n\r\n\r\nthree\r"), "One two\n\nthree");
+    assert_eq!(tidied(&"word ".repeat(2000)).len(), 9999);
 }

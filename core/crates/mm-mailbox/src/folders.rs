@@ -227,6 +227,14 @@ impl Folders {
             .unwrap_or_else(|| roles::role_by_name(folder, None)))
     }
 
+    /// What a LIST of `account` made elsewhere said: the part each folder plays, kept as `role_as_listed` gives it.
+    /// The rail itself isn't kept, as no folder's counts were asked.
+    pub fn learn(&self, account: &str, listed: &[roles::Folder]) -> Result<(), Fault> {
+        let named = roles::live_rail(listed, |_| (0, 0)).into_iter().map(|f| (f.name, f.role)).collect();
+        self.listed_roles.lock().map_err(|_| POISONED)?.insert(account.to_owned(), named);
+        Ok(())
+    }
+
     /// The folder the last LIST of `account` that worked, however long ago, said plays `role` (`sent`, say): None
     /// before one has, so the caller asks the server's own LIST. A folder renamed or deleted since is the server's to
     /// refuse, and the caller's to ask the LIST again.

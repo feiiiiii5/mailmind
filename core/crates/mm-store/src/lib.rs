@@ -55,6 +55,8 @@ mod mailbox_backfill;
 // The senders whose images load without asking, as the Mailbox keeps them.
 pub mod mailbox_image_senders;
 mod mailbox_sync;
+// What MailMind's MCP server reads of the mail, who may call it and the record of the calls.
+pub mod mcp;
 pub mod page;
 // The page's own state, and what the app says of itself.
 pub mod places;

@@ -6,9 +6,10 @@
 //! fails, or panics, is logged and counted, and the job goes on at its interval. `Jobs` is what the app holds of
 //! them: a kick that runs a job's next round now, and what each last did (`snapshot`, which `/api/debug/jobs` shows).
 //!
-//! Only `mailmind-server` starts them (`Workers::start`). The served suites start none: their `work` line runs one
-//! pass of a job at a time, so what a suite sees depends only on what it sends. A kick of a job this process doesn't
-//! schedule is kept by name (`kicked`), so a suite sees what would have run now: `work kicked` runs those rounds.
+//! Only `mailmind-server` starts them (`Workers::start`, or `Workers::for_programs` where no person is at it). The
+//! served suites start none: their `work` line runs one pass of a job at a time, so what a suite sees depends only on
+//! what it sends. A kick of a job this process doesn't schedule is kept by name (`kicked`), so a suite sees what would
+//! have run now: `work kicked` runs those rounds.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -243,6 +244,17 @@ pub fn expire_timing(interval: i64) -> Option<(i64, i64)> {
     (interval > 0).then(|| (interval, interval.min(180)))
 }
 
+/// What the background work of a process covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Does {
+    /// A full run's.
+    All,
+    /// The read-only profile's: nothing that reaches a mail server unasked but the older mail's reading.
+    Reads,
+    /// An app's for programs alone: mail synced, and nothing changed or asked of the AI.
+    Syncs,
+}
+
 impl Workers {
     /// Start the background work: the minute's round always, since it needs no mail server, the reading of a first
     /// scan's older mail, which changes nothing there, and the kept connections' sweep; and, unless the process only reads, each
@@ -250,16 +262,28 @@ impl Workers {
     /// `reconcile_secs` is about how long reconcile takes to go round every account, and `expire_secs` the seconds
     /// between the expiry rules' rounds, each 0 for never.
     pub fn start(app: &Arc<App>, read_only: bool, reconcile_secs: i64, expire_secs: i64) -> Workers {
+        Workers::begin(app, if read_only { Does::Reads } else { Does::All }, reconcile_secs, expire_secs)
+    }
+
+    /// Start what an app for programs alone does (`Mode::Programs`): all that brings mail in and keeps it as its servers
+    /// have it, and nothing a person asks for or is told: no change to a server's mail, no send, no rule and no AI.
+    pub fn for_programs(app: &Arc<App>, reconcile_secs: i64) -> Workers {
+        Workers::begin(app, Does::Syncs, reconcile_secs, 0)
+    }
+
+    fn begin(app: &Arc<App>, does: Does, reconcile_secs: i64, expire_secs: i64) -> Workers {
         let stop = Arc::new(Stop::default());
         let mut lanes: Vec<(Arc<Job>, Round)> = Vec::new();
-        let clocked = app.clone();
-        lanes.push((
-            app.jobs.add("snooze", CLOCKED_INTERVAL, CLOCKED_INTERVAL),
-            Box::new(move || {
-                mm_attention::followups::clocked_round(&clocked.attention.snoozing, &clocked.attention.follow_ups);
-                Ok(None)
-            }),
-        ));
+        if does != Does::Syncs {
+            let clocked = app.clone();
+            lanes.push((
+                app.jobs.add("snooze", CLOCKED_INTERVAL, CLOCKED_INTERVAL),
+                Box::new(move || {
+                    mm_attention::followups::clocked_round(&clocked.attention.snoozing, &clocked.attention.follow_ups);
+                    Ok(None)
+                }),
+            ));
+        }
         // A first scan's older mail, a few steps of each folder a round, newest first. A first scan that leaves
         // some kicks it, a round that leaves more runs the next at once, and after a quit it goes on where the last
         // step stored left it. It only reads the server, and writes only this Mac's database, as opening a folder
@@ -280,8 +304,12 @@ impl Workers {
             }),
         ));
         let mut queues: Vec<Arc<dyn Queue>> = Vec::new();
-        if !read_only {
+        if does == Does::All {
             queues.push(app.commands.clone());
+            // The outbox's worker, which a send kicks, and the drafts saved here pushed to their servers.
+            queues.push(app.compose.queue());
+        }
+        if does != Does::Reads {
             let syncing = app.syncing.clone();
             // Its first round reads each 1Password credential first, so a long-running server needn't ask again.
             let (warming, warmed) = (app.directory.clone(), std::sync::Once::new());
@@ -311,13 +339,13 @@ impl Workers {
                     Box::new(move || Ok(Some(reconciling.reconciler.round(reconcile_secs)))),
                 ));
             }
-            // The outbox's worker, which a send kicks, and the drafts saved here pushed to their servers.
-            queues.push(app.compose.queue());
-            let pushing = app.clone();
-            lanes.push((
-                app.jobs.add("draft-push", mm_compose::draft_journal::PUSH_TICK, 5),
-                Box::new(move || pushing.compose.drafting.push_round().map(|_| None).map_err(|fault| fault.class)),
-            ));
+            if does == Does::All {
+                let pushing = app.clone();
+                lanes.push((
+                    app.jobs.add("draft-push", mm_compose::draft_journal::PUSH_TICK, 5),
+                    Box::new(move || pushing.compose.drafting.push_round().map(|_| None).map_err(|fault| fault.class)),
+                ));
+            }
             if let Some((every, first)) = expire_timing(expire_secs) {
                 let expiring = app.clone();
                 lanes.push((
@@ -346,7 +374,9 @@ impl Workers {
             ));
             // The assistant's background work: triage, which a sync with new mail kicks; replies drafted ahead,
             // unless MAILMIND_NO_DRAFT_TICK; and the opt-in rounds, the brief and the review written ahead and Tidy.
-            lanes.extend(background_lanes(app));
+            if does == Does::All {
+                lanes.extend(background_lanes(app));
+            }
         }
         let mut threads = Vec::new();
         for queue in queues {
@@ -360,10 +390,10 @@ impl Workers {
             threads.extend(std::thread::Builder::new().name(name).spawn(move || app.jobs.lane(&job, &*round, &stop)));
         }
         // IDLE's workers, one for each account, unless the process only reads.
-        if !read_only {
+        if does != Does::Reads {
             threads.extend(crate::idle_wiring::watch(app, &stop));
         }
-        if read_only {
+        if does == Does::Reads {
             log::info(
                 TAG,
                 "(auto-sync disabled: the read-only profile refuses any change that would reach a mail server, \
@@ -372,7 +402,9 @@ impl Workers {
             );
         }
         // The AI in force, said once the jobs start: never the service's URL, nor a key.
-        log::info("ai", "%(engine)s", &[(Field::Engine, &app.assistant.describe_engine())]);
+        if does != Does::Syncs {
+            log::info("ai", "%(engine)s", &[(Field::Engine, &app.assistant.describe_engine())]);
+        }
         Workers { stop, threads }
     }
 

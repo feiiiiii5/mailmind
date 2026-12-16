@@ -17,6 +17,8 @@ mm-discovery.workspace = true
 mm-curation.workspace = true
 mm-kernel.workspace = true
 mm-mailbox.workspace = true
+# The ports of MailMind's MCP server: the mail its tools read, who may call them and the record of it.
+mm-mcp.workspace = true
 # A snapshot of the database, copied page for page (the online backup API).
 rusqlite = { workspace = true, features = ["backup"] }
 # Calendar's ports: the invites stored mail holds, what the outbox has sent and the zones a TZID names.

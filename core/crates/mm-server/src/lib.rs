@@ -111,6 +111,12 @@ mod plan_wiring;
 // Folders beyond the Inbox warmed as a sync round ends, and the body backfill, bound.
 mod backfill_wiring;
 
+// MailMind as an MCP server: its tools bound, the door a program on this machine reads them by, and `mailmind-server
+// mcp`, which says who may.
+pub mod mcp_command;
+pub mod mcp_door;
+pub mod mcp_wiring;
+
 pub use app::{App, Seams};
 pub use database_version::{FailureKind, NotStarted, on_the_command_line};
 pub use serve::{Server, Serving, Work};

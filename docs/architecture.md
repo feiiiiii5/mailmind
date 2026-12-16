@@ -75,7 +75,8 @@ The app lives in `core/crates`: the server is `mm-server`, over a crate for each
   that won't happen) refreshes the tabs as `Applied` does.
   `Workers::start` (`mm-server/src/workers.rs`) is the startup of the background work. Full, that is the outbox's and
   the command path's drains, the jobs and IDLE; read-only, the snooze job and the reading of a first scan's older
-  mail.
+  mail. `Workers::for_programs` is the same for `mailmind-server mcp serve` ([MCP](mcp.md)), an App in `Mode::Programs`:
+  what brings mail in, IDLE included, and nothing that changes a server's mail, sends, tells a person or asks the AI.
 - `mailmind-server [port]` (`mm-server/src/main.rs`) is how the app runs, and `just run [port]` builds the page and the
   server first. It opens the data directory, makes or upgrades the database, assembles the `App` and serves it with
   axum over hyper's HTTP/1.1, bound to 127.0.0.1 (`Server::bind`). Every route is an `async fn`, and its use case runs
@@ -183,7 +184,7 @@ The app lives in `core/crates`: the server is `mm-server`, over a crate for each
   prunes to the `KEPT` (10,000) used last;
   `Places::opened` gives the route back for the page served at the place, and marks it used. Two tables hold what a
   context keeps whole or leaves behind:
-  - `documents` keeps a document a context holds whole, as one row named for it (`rules`, `views`, `snippets`): its
+  - `documents` keeps a document a context holds whole, as one row named for it (`rules`, `views`, `snippets`, `mcp_consumers`): its
     JSON, and a version that goes up with each write, so a reader that keeps one in memory asks only
     that (`mm-store/src/rule_book.rs`). `mm_store::blocks::document` gives the parsed value and `document_text` the
     text. A context's adapter names its own row, and reads,
@@ -191,7 +192,8 @@ The app lives in `core/crates`: the server is `mm-server`, over a crate for each
   - `audit_events` holds the audit trails: the `sweep` trail, what a sweep, expiry or a sender's cleanup
     trashed (`mm-store/src/curation_cleanup.rs`), and the `reconcile` trail, what a reconcile pruned
     (`mm-store/src/mailbox_commands.rs`), each record's JSON with its `ts` beside it. Curation's `AuditTrail` reads
-    both, newest first, those of one moment in the order written.
+    both, newest first, those of one moment in the order written. The `mcp` trail is there too, each call another
+    program made ([MCP](mcp.md)), kept 30 days and left out of what `AuditTrail` reads.
 - `mm_kernel::seams::Keychain` is the port to the login Keychain (`find`, `put`, `delete`), and
   `mm_server::login_keychain::LoginKeychain` the one reader and writer of it: generic passwords under the service
   `mailmind`, through `/usr/bin/security`. A secret goes to it on standard input (`security -i`, the secret in hex), never
@@ -222,8 +224,8 @@ The app lives in `core/crates`: the server is `mm-server`, over a crate for each
   `mm-content` and `mm-net` depend on no crate of the workspace. A context crate depends on `mm-kernel`, four of them
   (`mm-mailbox`, `mm-curation`, `mm-compose`, `mm-calendar`) on `mm-content` too, and never on another context. A
   protocol crate depends on `mm-net`, `mm-kernel` and at most the one context whose port it implements: `mm-imap` on
-  `mm-mailbox`, `mm-claude` and `mm-openai` on `mm-assistant`, `mm-smtp`, `mm-oneclick` and `mm-stalwart` on none. `mm-store` depends
-  on the contexts and on no protocol crate, so nothing in it can reach a server; `mm-server` depends on them all,
+  `mm-mailbox`, `mm-claude` and `mm-openai` on `mm-assistant`, `mm-smtp`, `mm-oneclick` and `mm-stalwart` on none. `mm-mcp` depends
+  on `mm-kernel` alone. `mm-store` depends on the contexts, on `mm-mcp` and on no protocol crate, so nothing in it can reach a server; `mm-server` depends on them all,
   and only it and `mm-host` on axum. A context crate has no SQLite to call: `rusqlite` is `mm-store`'s alone (a GentleMail
   account's ids too, in `mm_store::gentlemail`). `imap-proto` is reached only in `mm-imap`,
   `html5ever` only in `mm-content`. What the graph can't say is convention, with no check behind it: which

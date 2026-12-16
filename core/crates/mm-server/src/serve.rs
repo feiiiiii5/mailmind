@@ -3,6 +3,8 @@
 //! The perimeter runs on every request before any route and before a body is read, on the path as sent, never as
 //! decoded: `/%61pi/folders` is no part of the API, and no route takes it for `/api/folders`. An answer, a refusal
 //! included, carries the headers the perimeter adds, and no Server or Date header: it says what its route gave it.
+//!
+//! One path has a door of its own before all of that, where it is on: `/mcp`, for a program with a token (`mcp_door`).
 
 use std::convert::Infallible;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -22,8 +24,9 @@ use tokio::sync::watch;
 use tower_service::Service;
 
 use crate::answer;
-use crate::app::App;
+use crate::app::{App, Mode};
 use crate::front::Front;
+use crate::mcp_door;
 use crate::perimeter;
 use crate::process_stats;
 
@@ -37,10 +40,10 @@ pub struct Work {
 }
 
 /// One request being answered, until it drops.
-struct Running<'a>(&'a Work);
+pub(crate) struct Running<'a>(&'a Work);
 
 impl Work {
-    fn start(&self) -> Running<'_> {
+    pub(crate) fn start(&self) -> Running<'_> {
         if let Ok(mut running) = self.running.lock() {
             *running += 1;
         }
@@ -228,11 +231,22 @@ impl Server {
     pub async fn run(self, serving: impl Into<Serving>, mut stop: watch::Receiver<bool>, grace: Duration) {
         match serving.into() {
             Serving::One(app) => {
-                let routes = crate::routes::router(app.clone());
+                let routes = match app.mode {
+                    Mode::Programs => crate::routes::for_programs(app.clone()),
+                    Mode::Desktop | Mode::Person => crate::routes::router(app.clone()),
+                };
                 let answering = app.clone();
                 let accepting = tokio::spawn(accept(self.listener, app.port, move |request| {
                     let (app, routes) = (answering.clone(), routes.clone());
-                    async move { answer(&app, routes, request).await }
+                    async move {
+                        // A program reading mail over MCP, where that is on, has a door of its own.
+                        match &app.mcp {
+                            Some(mcp) if path_as_sent(request.uri()) == mcp_door::PATH => {
+                                mcp_door::answer(&app, mcp, request).await
+                            }
+                            _ => answer(&app, routes, request).await,
+                        }
+                    }
                 }));
                 let logging = process_stats::keep_logging(app.outside.clone(), process_stats::EVERY, || 1);
                 let _ = stop.wait_for(|stopped| *stopped).await;

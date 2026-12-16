@@ -1370,6 +1370,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mm-mcp"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "mm-kernel",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "mm-net"
 version = "0.1.0"
 dependencies = [
@@ -1439,6 +1449,7 @@ dependencies = [
  "mm-imap",
  "mm-kernel",
  "mm-mailbox",
+ "mm-mcp",
  "mm-net",
  "mm-oneclick",
  "mm-openai",
@@ -1495,6 +1506,7 @@ dependencies = [
  "mm-discovery",
  "mm-kernel",
  "mm-mailbox",
+ "mm-mcp",
  "rusqlite",
  "serde_json",
  "tempfile",

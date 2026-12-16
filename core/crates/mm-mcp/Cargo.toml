@@ -1,0 +1,20 @@
+[package]
+name = "mm-mcp"
+description = "MailMind's tools over the Model Context Protocol: what another program or an agent may read of the mail"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# A cursor's text, and a tool's name in a header that a client encoded.
+base64.workspace = true
+mm-kernel.workspace = true
+# An answer's JSON in the order its fields were written.
+serde_json = { workspace = true, features = ["preserve_order"] }
+# A consumer's token, kept as its digest, and the message a cursor stopped at.
+sha2.workspace = true
+
+[lints]
+workspace = true
